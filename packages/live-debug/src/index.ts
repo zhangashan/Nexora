@@ -13,3 +13,10 @@ export type {
 } from "@nexora/core-model";
 
 export const PACKAGE_NAME = "@nexora/live-debug" as const;
+
+export * from "./protocol.js";
+export * from "./reliability.js";
+export * from "./versioning.js";
+export * from "./diagnostics.js";
+export * from "./jtag.js";
+export * from "./liveDebugService.js";

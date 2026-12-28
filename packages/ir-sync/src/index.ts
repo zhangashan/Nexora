@@ -10,3 +10,10 @@ export type {
 } from "@nexora/core-model";
 
 export const PACKAGE_NAME = "@nexora/ir-sync" as const;
+
+export * from "./zones.js";
+export * from "./conflict.js";
+export * from "./blockly-ir.js";
+export * from "./codegen-c.js";
+export * from "./parser-c.js";
+export * from "./engine.js";

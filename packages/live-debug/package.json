@@ -10,7 +10,8 @@
     ".": {
       "types": "./src/index.ts",
       "default": "./src/index.ts"
-    }
+    },
+    "./components/LiveDebugPanel.vue": "./src/components/LiveDebugPanel.vue"
   },
   "scripts": {
     "typecheck": "tsc --noEmit"

@@ -71,6 +71,56 @@ typedef enum {
     NEXORA_MSG_NACK                 = 0xFF01
 } nexora_msg_type_t;
 
+/* 标准错误码（与 packages/live-debug/src/protocol.ts DebugErrorCode 一致） */
+typedef enum {
+    NEXORA_ERR_OK                 = 0,
+    NEXORA_ERR_UNKNOWN_MSG        = 1,
+    NEXORA_ERR_BAD_PAYLOAD        = 2,
+    NEXORA_ERR_WIDGET_NOT_FOUND   = 3,
+    NEXORA_ERR_OUT_OF_MEMORY      = 4,
+    NEXORA_ERR_ASSET_CRC_MISMATCH = 5,
+    NEXORA_ERR_ASSET_SEQ_ERROR    = 6,
+    NEXORA_ERR_VERSION_MISMATCH   = 7,
+    NEXORA_ERR_BUSY               = 8,
+    NEXORA_ERR_INTERNAL_ERROR     = 9,
+    NEXORA_ERR_MODE_FORBIDDEN     = 10
+} nexora_error_code_t;
+
+typedef enum {
+    NEXORA_SYNC_MODE_NORMAL_RUN  = 0,
+    NEXORA_SYNC_MODE_DESIGN_SYNC = 1
+} nexora_sync_mode_t;
+
+typedef enum {
+    NEXORA_TOUCH_PRESSED       = 0,
+    NEXORA_TOUCH_RELEASED      = 1,
+    NEXORA_TOUCH_MOVE          = 2,
+    NEXORA_TOUCH_CLICK         = 3,
+    NEXORA_TOUCH_VALUE_CHANGED = 4
+} nexora_touch_event_type_t;
+
+typedef enum {
+    NEXORA_ASSET_IMAGE = 0,
+    NEXORA_ASSET_FONT  = 1,
+    NEXORA_ASSET_ICON  = 2,
+    NEXORA_ASSET_AUDIO = 3,
+    NEXORA_ASSET_RAW   = 4
+} nexora_asset_kind_t;
+
+typedef struct {
+    uint32_t heap_free_bytes;
+    uint32_t heap_total_bytes;
+    uint32_t heap_min_free_bytes;
+    uint32_t psram_free_bytes;
+    uint32_t psram_total_bytes;
+    uint32_t flash_used_bytes;
+    uint32_t flash_total_bytes;
+    uint16_t task_count;
+    uint16_t timer_count;
+    uint32_t uptime_ms;
+    uint8_t  reset_reason;
+} nexora_memory_stats_t;
+
 typedef struct __attribute__((packed)) {
     uint8_t  sof[2];
     uint8_t  version;
@@ -93,6 +143,21 @@ static inline uint16_t nexora_crc16_ccitt(const uint8_t *data, size_t len) {
         }
     }
     return crc;
+}
+
+static inline uint32_t nexora_crc32(const uint8_t *data, size_t len) {
+    uint32_t crc = 0xFFFFFFFFu;
+    for (size_t i = 0; i < len; ++i) {
+        crc ^= (uint32_t)data[i];
+        for (int bit = 0; bit < 8; ++bit) {
+            if ((crc & 1u) != 0u) {
+                crc = (crc >> 1) ^ 0xEDB88320u;
+            } else {
+                crc >>= 1;
+            }
+        }
+    }
+    return crc ^ 0xFFFFFFFFu;
 }
 
 #ifdef __cplusplus

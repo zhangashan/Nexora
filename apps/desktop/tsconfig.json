@@ -4,15 +4,19 @@
     "noEmit": true,
     "jsx": "preserve",
     "paths": {
-      "@nexora/core-model": [
-        "../../packages/core-model/src/index.ts"
-      ],
-      "@nexora/design-system": [
-        "../../packages/design-system/src/index.ts"
-      ],
-      "@nexora/ai-assistant": [
-        "../../packages/ai-assistant/src/index.ts"
-      ]
+      "@nexora/core-model": ["../../packages/core-model/src/index.ts"],
+      "@nexora/design-system": ["../../packages/design-system/src/index.ts"],
+      "@nexora/ui-designer": ["../../packages/ui-designer/src/index.ts"],
+      "@nexora/asset-manager": ["../../packages/asset-manager/src/index.ts"],
+      "@nexora/ai-assistant": ["../../packages/ai-assistant/src/index.ts"],
+      "@nexora/blockly-editor": ["../../packages/blockly-editor/src/index.ts"],
+      "@nexora/code-editor": ["../../packages/code-editor/src/index.ts"],
+      "@nexora/ir-sync": ["../../packages/ir-sync/src/index.ts"],
+      "@nexora/hardware-config": ["../../packages/hardware-config/src/index.ts"],
+      "@nexora/codegen-espidf": ["../../packages/codegen-espidf/src/index.ts"],
+      "@nexora/toolchain-service": ["../../packages/toolchain-service/src/index.ts"],
+      "@nexora/device-service": ["../../packages/device-service/src/index.ts"],
+      "@nexora/live-debug": ["../../packages/live-debug/src/index.ts"]
     }
   },
   "include": [

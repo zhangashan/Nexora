@@ -8,12 +8,23 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build && tsc -p tsconfig.electron.json",
-    "typecheck": "vue-tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.electron.json"
+    "typecheck": "vue-tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.electron.json",
+    "test": "vitest run"
   },
   "dependencies": {
     "@nexora/ai-assistant": "workspace:*",
+    "@nexora/asset-manager": "workspace:*",
+    "@nexora/blockly-editor": "workspace:*",
+    "@nexora/code-editor": "workspace:*",
+    "@nexora/codegen-espidf": "workspace:*",
     "@nexora/core-model": "workspace:*",
     "@nexora/design-system": "workspace:*",
+    "@nexora/device-service": "workspace:*",
+    "@nexora/hardware-config": "workspace:*",
+    "@nexora/ir-sync": "workspace:*",
+    "@nexora/live-debug": "workspace:*",
+    "@nexora/toolchain-service": "workspace:*",
+    "@nexora/ui-designer": "workspace:*",
     "pinia": "^3.0.2",
     "vue": "^3.5.13"
   },

@@ -23,12 +23,42 @@ importers:
       '@nexora/ai-assistant':
         specifier: workspace:*
         version: link:../../packages/ai-assistant
+      '@nexora/asset-manager':
+        specifier: workspace:*
+        version: link:../../packages/asset-manager
+      '@nexora/blockly-editor':
+        specifier: workspace:*
+        version: link:../../packages/blockly-editor
+      '@nexora/code-editor':
+        specifier: workspace:*
+        version: link:../../packages/code-editor
+      '@nexora/codegen-espidf':
+        specifier: workspace:*
+        version: link:../../packages/codegen-espidf
       '@nexora/core-model':
         specifier: workspace:*
         version: link:../../packages/core-model
       '@nexora/design-system':
         specifier: workspace:*
         version: link:../../packages/design-system
+      '@nexora/device-service':
+        specifier: workspace:*
+        version: link:../../packages/device-service
+      '@nexora/hardware-config':
+        specifier: workspace:*
+        version: link:../../packages/hardware-config
+      '@nexora/ir-sync':
+        specifier: workspace:*
+        version: link:../../packages/ir-sync
+      '@nexora/live-debug':
+        specifier: workspace:*
+        version: link:../../packages/live-debug
+      '@nexora/toolchain-service':
+        specifier: workspace:*
+        version: link:../../packages/toolchain-service
+      '@nexora/ui-designer':
+        specifier: workspace:*
+        version: link:../../packages/ui-designer
       pinia:
         specifier: ^3.0.2
         version: 3.0.4(typescript@5.9.3)(vue@3.5.48(typescript@5.9.3))
@@ -60,6 +90,9 @@ importers:
       '@nexora/core-model':
         specifier: workspace:*
         version: link:../core-model
+      vue:
+        specifier: ^3.5.0
+        version: 3.5.48(typescript@5.9.3)
     devDependencies:
       typescript:
         specifier: ^5.8.3

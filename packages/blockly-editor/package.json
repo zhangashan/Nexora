@@ -10,7 +10,8 @@
     ".": {
       "types": "./src/index.ts",
       "default": "./src/index.ts"
-    }
+    },
+    "./components/BlocklyWorkspace.vue": "./src/components/BlocklyWorkspace.vue"
   },
   "scripts": {
     "typecheck": "tsc --noEmit"
