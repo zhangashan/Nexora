@@ -1,0 +1,24 @@
+{
+  "name": "@nexora/ui-designer",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Nexora 屏幕 UI 设计器（画布、缩放对齐、控件库、属性检查器、页面与图层树）",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@nexora/core-model": "workspace:*"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.3"
+  }
+}

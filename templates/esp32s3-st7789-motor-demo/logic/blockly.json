@@ -1,0 +1,52 @@
+{
+  "version": "1.0.0",
+  "workspace": {
+    "blocks": {
+      "languageVersion": 0,
+      "blocks": [
+        {
+          "type": "nexora_on_widget_event",
+          "id": "blk_evt_btn_start_click",
+          "x": 40,
+          "y": 40,
+          "fields": {
+            "WIDGET_ID": "widget_btn_start",
+            "EVENT_TYPE": "onClick"
+          },
+          "next": {
+            "block": {
+              "type": "nexora_var_toggle",
+              "id": "blk_toggle_motor_var",
+              "fields": {
+                "VAR_ID": "var_motor_running"
+              },
+              "next": {
+                "block": {
+                  "type": "nexora_peripheral_gpio_write",
+                  "id": "blk_write_motor_gpio",
+                  "fields": {
+                    "PERIPH_ID": "periph_motor_ctrl",
+                    "VAR_ID": "var_motor_running"
+                  },
+                  "next": {
+                    "block": {
+                      "type": "nexora_ui_set_status_by_bool",
+                      "id": "blk_update_status_ui",
+                      "fields": {
+                        "VAR_ID": "var_motor_running",
+                        "LABEL_ID": "widget_lbl_status",
+                        "LED_ID": "widget_led_status",
+                        "TRUE_TEXT": "运行中",
+                        "FALSE_TEXT": "已停止"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

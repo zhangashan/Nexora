@@ -1,0 +1,24 @@
+{
+  "name": "@nexora/ir-sync",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Nexora 图形化与代码模式双向 IR 同步与冲突解决引擎",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@nexora/core-model": "workspace:*"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.3"
+  }
+}

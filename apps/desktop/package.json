@@ -1,0 +1,28 @@
+{
+  "name": "@nexora/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Nexora 一体化嵌入式可视化开发平台桌面客户端 (Electron + Vue 3 + Pinia)",
+  "main": "./dist-electron/main.js",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build && tsc -p tsconfig.electron.json",
+    "typecheck": "vue-tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.electron.json"
+  },
+  "dependencies": {
+    "@nexora/ai-assistant": "workspace:*",
+    "@nexora/core-model": "workspace:*",
+    "@nexora/design-system": "workspace:*",
+    "pinia": "^3.0.2",
+    "vue": "^3.5.13"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "@vitejs/plugin-vue": "^5.2.4",
+    "electron": "^35.2.1",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5",
+    "vue-tsc": "^2.2.10"
+  }
+}

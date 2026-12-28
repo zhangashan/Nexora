@@ -1,0 +1,24 @@
+{
+  "name": "@nexora/asset-manager",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Nexora 资源管理与内存预算分析（图片、字体、图标、音频与估算）",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@nexora/core-model": "workspace:*"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.3"
+  }
+}

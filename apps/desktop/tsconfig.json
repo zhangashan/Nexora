@@ -1,0 +1,24 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "jsx": "preserve",
+    "paths": {
+      "@nexora/core-model": [
+        "../../packages/core-model/src/index.ts"
+      ],
+      "@nexora/design-system": [
+        "../../packages/design-system/src/index.ts"
+      ],
+      "@nexora/ai-assistant": [
+        "../../packages/ai-assistant/src/index.ts"
+      ]
+    }
+  },
+  "include": [
+    "src/**/*.ts",
+    "src/**/*.d.ts",
+    "src/**/*.vue",
+    "vite.config.ts"
+  ]
+}

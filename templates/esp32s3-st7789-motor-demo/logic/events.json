@@ -1,0 +1,14 @@
+[
+  {
+    "id": "event_btn_start_click",
+    "name": "电机启动按钮点击",
+    "eventType": "onClick",
+    "sourceKind": "widget",
+    "sourceId": "widget_btn_start",
+    "handlerKind": "blockly",
+    "blocklyEntryBlockId": "blk_evt_btn_start_click",
+    "irHandlerNodeId": "ir_evt_btn_start_click",
+    "enabled": true,
+    "description": "切换电机运行状态，同步更新 GPIO5 输出、状态文字与运行指示灯"
+  }
+]

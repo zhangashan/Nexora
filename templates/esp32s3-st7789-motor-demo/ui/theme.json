@@ -1,0 +1,11 @@
+{
+  "name": "Nexora Industrial Dark",
+  "primaryColor": "#3B82F6",
+  "secondaryColor": "#10B981",
+  "backgroundColor": "#0F172A",
+  "surfaceColor": "#1E293B",
+  "textColor": "#F8FAFC",
+  "dangerColor": "#EF4444",
+  "successColor": "#22C55E",
+  "warningColor": "#F59E0B"
+}

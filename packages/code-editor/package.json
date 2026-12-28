@@ -1,0 +1,24 @@
+{
+  "name": "@nexora/code-editor",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Nexora C/C++ 代码编辑器（生成区/用户区隔离、语法诊断与符号跳转）",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@nexora/core-model": "workspace:*"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.3"
+  }
+}

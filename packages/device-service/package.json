@@ -1,0 +1,24 @@
+{
+  "name": "@nexora/device-service",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Nexora 跨平台串口识别与统一设备会话服务（ESP32-S3 原生 USB / CH343P）",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@nexora/core-model": "workspace:*"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.3"
+  }
+}

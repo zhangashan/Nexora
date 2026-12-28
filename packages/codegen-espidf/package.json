@@ -1,0 +1,24 @@
+{
+  "name": "@nexora/codegen-espidf",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Nexora ESP-IDF + LVGL 分层代码生成器（严格隔离 generated/ 与 user/）",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@nexora/core-model": "workspace:*"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.3"
+  }
+}

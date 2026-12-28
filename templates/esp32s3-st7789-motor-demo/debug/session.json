@@ -1,0 +1,6 @@
+{
+  "lastPort": null,
+  "baudRate": 115200,
+  "protocolVersion": 1,
+  "syncMode": "design_sync"
+}

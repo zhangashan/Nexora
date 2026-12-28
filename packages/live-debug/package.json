@@ -1,0 +1,24 @@
+{
+  "name": "@nexora/live-debug",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Nexora 在线调试与真实屏幕同步服务（二进制帧协议、变量监视、触摸回传）",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@nexora/core-model": "workspace:*"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.3"
+  }
+}

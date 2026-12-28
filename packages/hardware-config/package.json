@@ -1,0 +1,24 @@
+{
+  "name": "@nexora/hardware-config",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Nexora 硬件配置与 GPIO 冲突检查（ESP32-S3 / ST7789 / 外设总线）",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@nexora/core-model": "workspace:*"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.3"
+  }
+}

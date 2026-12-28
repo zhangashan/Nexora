@@ -1,0 +1,24 @@
+{
+  "name": "@nexora/toolchain-service",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Nexora ESP-IDF / CMake / Ninja / esptool 工具链编译与烧录服务",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@nexora/core-model": "workspace:*"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.3"
+  }
+}

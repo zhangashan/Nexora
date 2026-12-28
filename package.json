@@ -1,0 +1,23 @@
+{
+  "name": "nexora-embedded-monorepo",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Nexora 一体化嵌入式可视化开发平台 Monorepo",
+  "scripts": {
+    "dev": "pnpm --filter @nexora/desktop dev",
+    "build": "pnpm -r --if-present build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "typescript": "^5.8.3",
+    "vitest": "^3.1.3"
+  },
+  "engines": {
+    "node": ">=20.0.0",
+    "pnpm": ">=9.0.0"
+  }
+}

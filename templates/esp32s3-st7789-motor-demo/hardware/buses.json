@@ -1,0 +1,16 @@
+[
+  {
+    "id": "bus_spi2_display",
+    "name": "SPI2 Display Bus",
+    "kind": "SPI",
+    "host": "SPI2_HOST",
+    "pinIds": [
+      "pin_spi2_sclk",
+      "pin_spi2_mosi"
+    ],
+    "params": {
+      "maxTransferBytes": 19200,
+      "dmaEnabled": true
+    }
+  }
+]
