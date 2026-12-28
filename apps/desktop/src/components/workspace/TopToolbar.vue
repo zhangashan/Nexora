@@ -15,12 +15,13 @@ const emit = defineEmits<{
   (e: "trigger-debug"): void;
 }>();
 
-const viewTabs: Array<{ id: CenterWorkspaceView; label: string; icon: "screen" | "blocks" | "code" | "cpu" | "image" }> = [
+const viewTabs: Array<{ id: CenterWorkspaceView; label: string; icon: "screen" | "blocks" | "code" | "cpu" | "image" | "layers" }> = [
   { id: "design", label: "设计模式", icon: "screen" },
   { id: "blockly", label: "图形化编程", icon: "blocks" },
   { id: "code", label: "代码模式", icon: "code" },
   { id: "hardware", label: "硬件配置", icon: "cpu" },
   { id: "assets", label: "资源管理", icon: "image" },
+  { id: "extensions", label: "扩展中心", icon: "layers" },
 ];
 
 function selectView(view: CenterWorkspaceView) {

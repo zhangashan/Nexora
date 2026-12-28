@@ -67,6 +67,14 @@ function onByteOrderChange(event: Event) {
   commit(panelState.value.actions.updateDisplayParams({ byteOrder: target.value as DisplayByteOrder }));
 }
 
+function onI2cAddressChange(event: Event) {
+  const target = event.target as HTMLSelectElement;
+  const addr = Number.parseInt(target.value, 16);
+  if (!Number.isNaN(addr)) {
+    commit(panelState.value.actions.updateDisplayI2cParams({ address: addr }));
+  }
+}
+
 function onToggleRisk(pinId: PinId, event: Event) {
   const target = event.target as HTMLInputElement;
   commit(panelState.value.actions.togglePinRiskAcknowledge(pinId, target.checked));
@@ -87,13 +95,13 @@ function onToggleRisk(pinId: PinId, event: Event) {
     </header>
 
     <div class="section-block">
-      <h4>1. ESP32-S3 板级模板</h4>
+      <h4>1. MCU 与板级模板 ({{ viewModel.activeMcuProfile?.displayName ?? hardware.board.chip }})</h4>
       <label class="field-row">
         <span>板卡预设</span>
         <select :disabled="readonly" @change="onBoardTemplateChange">
           <option value="">当前：{{ hardware.board.boardName }}</option>
           <option v-for="tpl in viewModel.boardTemplates" :key="tpl.id" :value="tpl.id">
-            {{ tpl.name }} ({{ tpl.board.flashSizeMB }}MB / PSRAM: {{ tpl.board.psramMode }})
+            [{{ tpl.board.chip.toUpperCase() }}] {{ tpl.name }} ({{ tpl.board.flashSizeMB }}MB / PSRAM: {{ tpl.board.psramMode }})
           </option>
         </select>
       </label>
@@ -105,7 +113,7 @@ function onToggleRisk(pinId: PinId, event: Event) {
     </div>
 
     <div v-if="viewModel.displaySpi" class="section-block">
-      <h4>2. ST7789 SPI 屏幕驱动 ({{ hardware.display.width }}×{{ hardware.display.height }})</h4>
+      <h4>2. {{ hardware.display.driverIc }} SPI 屏幕驱动 ({{ hardware.display.width }}×{{ hardware.display.height }})</h4>
       <div class="field-grid">
         <label class="field-row">
           <span>旋转方向</span>
@@ -143,6 +151,24 @@ function onToggleRisk(pinId: PinId, event: Event) {
         MOSI=GPIO{{ viewModel.displaySpi.mosi ?? "-" }} · SCLK=GPIO{{ viewModel.displaySpi.sclk ?? "-" }} ·
         CS=GPIO{{ viewModel.displaySpi.cs ?? "-" }} · DC=GPIO{{ viewModel.displaySpi.dc ?? "-" }} ·
         RST=GPIO{{ viewModel.displaySpi.rst ?? "未接" }} · BL={{ viewModel.displaySpi.bl !== null ? `GPIO${viewModel.displaySpi.bl}` : "常开" }}
+      </p>
+    </div>
+
+    <div v-else-if="viewModel.displayI2c" class="section-block">
+      <h4>2. {{ hardware.display.driverIc }} I2C OLED 屏幕驱动 ({{ hardware.display.width }}×{{ hardware.display.height }} 单色)</h4>
+      <div class="field-grid">
+        <label class="field-row">
+          <span>I2C 地址</span>
+          <select :value="viewModel.displayI2c.address.toString(16)" :disabled="readonly" @change="onI2cAddressChange">
+            <option value="3c">0x3C (默认)</option>
+            <option value="3d">0x3D</option>
+          </select>
+        </label>
+      </div>
+      <p class="meta-line">
+        总线: {{ viewModel.displayI2c.host }} @ {{ Math.round(viewModel.displayI2c.freqHz / 1000) }}kHz ·
+        SDA=GPIO{{ viewModel.displayI2c.sda ?? "-" }} · SCL=GPIO{{ viewModel.displayI2c.scl ?? "-" }} ·
+        RST={{ viewModel.displayI2c.rst !== null ? `GPIO${viewModel.displayI2c.rst}` : "未接" }}
       </p>
     </div>
 

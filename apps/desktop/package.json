@@ -23,6 +23,7 @@
     "@nexora/hardware-config": "workspace:*",
     "@nexora/ir-sync": "workspace:*",
     "@nexora/live-debug": "workspace:*",
+    "@nexora/local-agent": "workspace:*",
     "@nexora/toolchain-service": "workspace:*",
     "@nexora/ui-designer": "workspace:*",
     "pinia": "^3.0.2",

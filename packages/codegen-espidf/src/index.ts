@@ -13,4 +13,5 @@ export * from "./uiEmitter.js";
 export * from "./logicEmitter.js";
 export * from "./assetsAndDebugEmitter.js";
 export * from "./projectFilesEmitter.js";
+export * from "./stm32HalEmitter.js";
 export * from "./generator.js";

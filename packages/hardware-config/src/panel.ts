@@ -8,30 +8,26 @@ import type {
 } from "@nexora/core-model";
 import type { PinConflictReport } from "./conflictEngine.js";
 import type {
-  BoardTemplate,
-} from "./esp32s3.js";
-import type {
   DisplayByteOrder,
+  DisplayI2cUpdatePatch,
   DisplayProfilePreset,
+  ResolvedDisplayI2cConfig,
   ResolvedDisplaySpiGpios,
   ResolvedTouchPins,
   TouchControllerPreset,
 } from "./display.js";
+import type { BoardTemplate } from "./esp32s3.js";
+import type { McuChipProfile } from "./mcu.js";
 import { DefaultHardwareConfigService } from "./service.js";
 
-/**
- * 硬件配置器 Vue 3 面板状态模型与组件导出
- * 设计原则：
- * 1. 纯 TypeScript 零外部 vue 运行时依赖，可在任意包中独立 typecheck 与 Vitest 单测；
- * 2. 提供 Vue 3 标准 Options/Composition 组件定义与 createHardwareConfigPanelComponent(h) 渲染工厂，
- *    同时提供 SFC 文件 src/components/HardwareConfigPanel.vue 供 apps/desktop Vite 主工作区直接挂载。
- */
-
 export interface HardwareConfigPanelViewModel {
+  mcuProfiles: McuChipProfile[];
+  activeMcuProfile: McuChipProfile | null;
   boardTemplates: BoardTemplate[];
   displayProfiles: DisplayProfilePreset[];
   touchPresets: TouchControllerPreset[];
   displaySpi: ResolvedDisplaySpiGpios | null;
+  displayI2c: ResolvedDisplayI2cConfig | null;
   touchPins: ResolvedTouchPins;
   conflictReport: PinConflictReport;
   suggestedFreeGpio: number | null;
@@ -47,6 +43,7 @@ export interface HardwareConfigPanelActions {
     byteOrder?: DisplayByteOrder;
     invertColors?: boolean;
   }): HardwareModel;
+  updateDisplayI2cParams(patch: DisplayI2cUpdatePatch): HardwareModel;
   updateDisplaySignalGpio(
     signal: "mosi" | "sclk" | "cs" | "dc" | "rst" | "bl",
     gpio: number | null
@@ -64,10 +61,13 @@ export function createHardwareConfigPanelState(
   actions: HardwareConfigPanelActions;
 } {
   const viewModel: HardwareConfigPanelViewModel = {
+    mcuProfiles: service.listMcuProfiles(),
+    activeMcuProfile: service.getMcuProfile(hardware.board.chip),
     boardTemplates: service.listBoardTemplates(),
     displayProfiles: service.listDisplayProfiles(),
     touchPresets: service.listTouchPresets(),
     displaySpi: service.resolveDisplaySpiGpios(hardware),
+    displayI2c: service.resolveDisplayI2cConfig(hardware),
     touchPins: service.resolveTouchPins(hardware),
     conflictReport: service.analyzePinConflicts(hardware),
     suggestedFreeGpio: service.suggestFreeGpio(hardware),
@@ -85,6 +85,9 @@ export function createHardwareConfigPanelState(
     },
     updateDisplayParams(patch): HardwareModel {
       return service.updateDisplaySpi(hardware, patch);
+    },
+    updateDisplayI2cParams(patch): HardwareModel {
+      return service.updateDisplayI2c(hardware, patch);
     },
     updateDisplaySignalGpio(signal, gpio): HardwareModel {
       return service.updateDisplaySpi(hardware, {
@@ -105,7 +108,6 @@ export function createHardwareConfigPanelState(
   return { viewModel, actions };
 }
 
-/** 最小化的 Vue 3 h() 函数签名，兼容 Vue 3.5+ runtime-core 的 h */
 export type VueCreateVNodeFn = (
   type: string,
   props?: Record<string, unknown> | null,
@@ -130,9 +132,6 @@ export interface VueComponentDefinition {
   ): Record<string, unknown>;
 }
 
-/**
- * 供主工作区直接挂载或通过 Vue 3 runtime-only 构建的渲染工厂组件
- */
 export function createHardwareConfigPanelComponent(
   h: VueCreateVNodeFn,
   service: DefaultHardwareConfigService = new DefaultHardwareConfigService()
@@ -169,7 +168,7 @@ export function createHardwareConfigPanelComponent(
     render(ctx) {
       const getState = ctx.getState as () => ReturnType<typeof createHardwareConfigPanelState>;
       const { viewModel } = getState();
-      const { conflictReport, displaySpi } = viewModel;
+      const { conflictReport, displaySpi, displayI2c } = viewModel;
       return h("section", { class: "nexora-hardware-config-panel", "data-valid": String(conflictReport.valid) }, [
         h("header", { class: "nexora-hw-header" }, [
           h("h3", null, "硬件配置与引脚冲突检查"),
@@ -186,10 +185,18 @@ export function createHardwareConfigPanelComponent(
               h(
                 "p",
                 null,
-                `ST7789 SPI (${displaySpi.host}, ${Math.round(displaySpi.freqHz / 1_000_000)}MHz) · MOSI=GPIO${displaySpi.mosi ?? "-"} SCLK=GPIO${displaySpi.sclk ?? "-"} CS=GPIO${displaySpi.cs ?? "-"} DC=GPIO${displaySpi.dc ?? "-"}`
+                `SPI (${displaySpi.host}, ${Math.round(displaySpi.freqHz / 1_000_000)}MHz) · MOSI=GPIO${displaySpi.mosi ?? "-"} SCLK=GPIO${displaySpi.sclk ?? "-"} CS=GPIO${displaySpi.cs ?? "-"} DC=GPIO${displaySpi.dc ?? "-"}`
               ),
             ])
-          : null,
+          : displayI2c
+            ? h("div", { class: "nexora-hw-display-summary" }, [
+                h(
+                  "p",
+                  null,
+                  `I2C OLED (${displayI2c.host}, 0x${displayI2c.address.toString(16)}, ${Math.round(displayI2c.freqHz / 1000)}kHz) · SDA=GPIO${displayI2c.sda ?? "-"} SCL=GPIO${displayI2c.scl ?? "-"}`
+                ),
+              ])
+            : null,
         h(
           "ul",
           { class: "nexora-hw-diagnostics" },
@@ -202,9 +209,6 @@ export function createHardwareConfigPanelComponent(
   };
 }
 
-/**
- * 标准 Vue 3 组件元定义（不含外部 vue import，方便主工作区按需包装或直接使用 SFC）
- */
 export const HardwareConfigPanel: VueComponentDefinition = {
   name: "HardwareConfigPanel",
   props: {

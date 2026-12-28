@@ -18,6 +18,7 @@ const tabs = computed<Array<{ id: BottomPanelTab; label: string; count?: number 
   { id: "build", label: "编译输出" },
   { id: "serial", label: "串口监视" },
   { id: "debug", label: "在线调试" },
+  { id: "jtag", label: "JTAG/GDB" },
   { id: "problems", label: "问题", count: projectStore.combinedDiagnostics.length },
   { id: "resources", label: "资源占用" },
 ]);
@@ -70,6 +71,13 @@ const tabs = computed<Array<{ id: BottomPanelTab; label: string; count?: number 
         <slot name="bottom-debug" :context="slotContext">
           <component :is="slotsRegistry?.debugConsole" v-if="slotsRegistry?.debugConsole" :context="slotContext" />
           <div v-else class="slot-placeholder">在线调试由 WorkspaceShell 默认挂载 LiveDebugPanel。</div>
+        </slot>
+      </template>
+
+      <!-- JTAG / GDB-MI 源码级调试 -->
+      <template v-else-if="layout.bottomTab === 'jtag'">
+        <slot name="bottom-jtag" :context="slotContext">
+          <div class="slot-placeholder">JTAG 面板由 WorkspaceShell 默认挂载 JtagDebugPanel。</div>
         </slot>
       </template>
 

@@ -10,6 +10,7 @@ const cryptoShim = path.resolve(__dirname, "src/shims/nodeCrypto.ts");
 const pathShim = path.resolve(__dirname, "src/shims/nodePath.ts");
 const fsShim = path.resolve(__dirname, "src/shims/nodeFsPromises.ts");
 const childProcessShim = path.resolve(__dirname, "src/shims/nodeChildProcess.ts");
+const localAgentBrowserShim = path.resolve(__dirname, "src/shims/localAgentBrowser.ts");
 
 /** Explicit subpath map so Vite doesn't rely solely on package.json exports resolution. */
 const SUBPATH_MAP: Record<string, string> = {
@@ -47,12 +48,35 @@ function nexoraBrowserShims(): Plugin {
   };
 }
 
+function packageChunkName(id: string): string | undefined {
+  const norm = id.replace(/\\/g, "/");
+  if (norm.includes("/node_modules/vue/") || norm.includes("/node_modules/@vue/") || norm.includes("/node_modules/pinia/")) {
+    return "vue-vendor";
+  }
+  if (norm.includes("/packages/core-model/")) return "core-model";
+  if (norm.includes("/packages/design-system/")) return "design-system";
+  if (norm.includes("/packages/ui-designer/")) return "ui-designer";
+  if (norm.includes("/packages/asset-manager/")) return "asset-manager";
+  if (norm.includes("/packages/blockly-editor/")) return "blockly-editor";
+  if (norm.includes("/packages/code-editor/")) return "code-editor";
+  if (norm.includes("/packages/ir-sync/")) return "ir-sync";
+  if (norm.includes("/packages/hardware-config/")) return "hardware-config";
+  if (norm.includes("/packages/ai-assistant/")) return "ai-assistant";
+  if (norm.includes("/packages/device-service/")) return "device-service";
+  if (norm.includes("/packages/live-debug/")) return "live-debug";
+  if (norm.includes("/packages/local-agent/")) return "local-agent";
+  if (norm.includes("/packages/codegen-espidf/") || norm.includes("/packages/toolchain-service/")) {
+    return "toolchain-codegen";
+  }
+  // Keep apps/desktop UI in the entry/async graph so package chunks stay acyclic.
+  return undefined;
+}
+
 export default defineConfig({
   plugins: [nexoraBrowserShims(), vue()],
   base: "./",
   resolve: {
     alias: [
-      // Longer / more-specific aliases first
       ...Object.entries(SUBPATH_MAP).map(([find, replacement]) => ({ find, replacement })),
       { find: "@nexora/core-model", replacement: path.join(PKG, "core-model/src/index.ts") },
       { find: "@nexora/design-system", replacement: path.join(PKG, "design-system/src/index.ts") },
@@ -67,6 +91,7 @@ export default defineConfig({
       { find: "@nexora/toolchain-service", replacement: path.join(PKG, "toolchain-service/src/index.ts") },
       { find: "@nexora/device-service", replacement: path.join(PKG, "device-service/src/index.ts") },
       { find: "@nexora/live-debug", replacement: path.join(PKG, "live-debug/src/index.ts") },
+      { find: "@nexora/local-agent", replacement: localAgentBrowserShim },
     ],
   },
   server: {
@@ -76,5 +101,13 @@ export default defineConfig({
   build: {
     outDir: "dist",
     emptyOutDir: true,
+    // Keep default 500 kB warning; WARN-01 must be fixed by splitting, not raising the limit.
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          return packageChunkName(id);
+        },
+      },
+    },
   },
 });

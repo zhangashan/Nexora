@@ -7,10 +7,10 @@ import type {
   ValidationReport,
 } from "@nexora/core-model";
 
-export type CenterWorkspaceView = EditorMode | "hardware" | "assets";
-export type LeftNavTab = "project" | "pages" | "tree" | "widgets" | "assets";
+export type CenterWorkspaceView = EditorMode | "hardware" | "assets" | "extensions";
+export type LeftNavTab = "project" | "pages" | "tree" | "widgets" | "assets" | "extensions";
 export type RightPanelTab = "inspector" | "ai";
-export type BottomPanelTab = "build" | "serial" | "debug" | "problems" | "resources";
+export type BottomPanelTab = "build" | "serial" | "debug" | "jtag" | "problems" | "resources";
 
 /**
  * 提供给各 Phase 2 子模块（Blockly / 代码编辑器 / 硬件配置 / AI 助手 / 构建串口调试）

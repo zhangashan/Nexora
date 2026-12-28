@@ -16,7 +16,8 @@
       "@nexora/codegen-espidf": ["../../packages/codegen-espidf/src/index.ts"],
       "@nexora/toolchain-service": ["../../packages/toolchain-service/src/index.ts"],
       "@nexora/device-service": ["../../packages/device-service/src/index.ts"],
-      "@nexora/live-debug": ["../../packages/live-debug/src/index.ts"]
+      "@nexora/live-debug": ["../../packages/live-debug/src/index.ts"],
+      "@nexora/local-agent": ["./src/shims/localAgentBrowser.ts"]
     }
   },
   "include": [

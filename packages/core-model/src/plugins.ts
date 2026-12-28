@@ -17,12 +17,26 @@ export const PLUGIN_KINDS = [
 
 export type PluginKind = (typeof PLUGIN_KINDS)[number];
 
-export type PluginPermission =
-  | "fs_read"
-  | "codegen_emit"
-  | "serial_access"
-  | "ui_render"
-  | "blockly_register";
+export const PLUGIN_PERMISSIONS = [
+  "ui:register",
+  "blockly:register",
+  "hardware:register",
+  "codegen:register",
+  "template:register",
+  "fs:read",
+  "fs:write",
+  "serial:access",
+  "network:access",
+  "shell:exec",
+  // 兼容旧版细粒度权限名
+  "fs_read",
+  "codegen_emit",
+  "serial_access",
+  "ui_render",
+  "blockly_register",
+] as const;
+
+export type PluginPermission = (typeof PLUGIN_PERMISSIONS)[number];
 
 export interface PluginManifestBase {
   id: PluginId;

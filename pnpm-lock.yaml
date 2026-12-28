@@ -53,6 +53,9 @@ importers:
       '@nexora/live-debug':
         specifier: workspace:*
         version: link:../../packages/live-debug
+      '@nexora/local-agent':
+        specifier: workspace:*
+        version: link:../../packages/local-agent
       '@nexora/toolchain-service':
         specifier: workspace:*
         version: link:../../packages/toolchain-service
@@ -196,6 +199,8 @@ importers:
       typescript:
         specifier: ^5.8.3
         version: 5.9.3
+
+  packages/local-agent: {}
 
   packages/toolchain-service:
     dependencies:

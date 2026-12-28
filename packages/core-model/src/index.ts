@@ -8,6 +8,7 @@ export * from "./validation.js";
 export * from "./integrity.js";
 export * from "./migration.js";
 export * from "./plugins.js";
+export * from "./pluginPackageManager.js";
 export * from "./patch.js";
 export * from "./protocol.js";
 export * from "./contracts.js";

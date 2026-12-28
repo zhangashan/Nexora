@@ -25,6 +25,7 @@ export default defineConfig({
       { find: "@nexora/toolchain-service", replacement: pkgIndex("toolchain-service") },
       { find: "@nexora/device-service", replacement: pkgDir("device-service") },
       { find: "@nexora/live-debug", replacement: pkgDir("live-debug") },
+      { find: "@nexora/local-agent", replacement: resolve(__dirname, "src/shims/localAgentBrowser.ts") },
     ],
   },
   test: {

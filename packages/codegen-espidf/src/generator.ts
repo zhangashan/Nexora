@@ -8,11 +8,13 @@ import {
   type GeneratedFileRecord,
   type GeneratedManifest,
   type NexoraProject,
+  type ProjectDiagnostic,
 } from "@nexora/core-model";
 import { emitAssetsComponent, emitDebugAgentComponent } from "./assetsAndDebugEmitter.js";
 import { emitBspComponent } from "./bspEmitter.js";
 import { emitLogicComponent } from "./logicEmitter.js";
 import { emitTopLevelProjectFiles } from "./projectFilesEmitter.js";
+import { emitStm32HalSkeleton, resolveTargetBackend, type TargetBackendInfo } from "./stm32HalEmitter.js";
 import { emitUiComponent } from "./uiEmitter.js";
 import {
   computeProjectModelHash,
@@ -62,10 +64,12 @@ async function listFilesRecursive(baseDir: string, currentDir = baseDir): Promis
 }
 
 export interface PlannedEspIdfOutput {
+  backend: TargetBackendInfo;
   projectModelHash: string;
   files: EmittedFile[];
   sourceMap: GeneratedSourceMapFile;
   manifest: GeneratedManifest;
+  backendDiagnostics: ProjectDiagnostic[];
 }
 
 export function planEspIdfProjectFiles(
@@ -73,15 +77,34 @@ export function planEspIdfProjectFiles(
   nowIso: string = new Date().toISOString()
 ): PlannedEspIdfOutput {
   const projectModelHash = computeProjectModelHash(project);
+  const backend = resolveTargetBackend(project.hardware.board.chip);
+  const backendDiagnostics: ProjectDiagnostic[] = [];
 
-  const files: EmittedFile[] = [
-    ...emitTopLevelProjectFiles(project),
-    ...emitBspComponent(project),
-    ...emitUiComponent(project),
-    ...emitLogicComponent(project),
-    ...emitAssetsComponent(project),
-    ...emitDebugAgentComponent(project, projectModelHash),
-  ];
+  let files: EmittedFile[];
+  if (backend.kind === "espidf") {
+    files = [
+      ...emitTopLevelProjectFiles(project),
+      ...emitBspComponent(project),
+      ...emitUiComponent(project),
+      ...emitLogicComponent(project),
+      ...emitAssetsComponent(project),
+      ...emitDebugAgentComponent(project, projectModelHash),
+    ];
+  } else {
+    files = [
+      ...emitStm32HalSkeleton(project),
+      ...emitUiComponent(project),
+      ...emitLogicComponent(project),
+      ...emitAssetsComponent(project),
+    ];
+    backendDiagnostics.push({
+      code: "CODEGEN_NON_ESPIDF_TARGET",
+      severity: "warning",
+      message: `目标芯片 "${project.hardware.board.chip}" 不属于 ESP-IDF 平台，已生成通用 STM32 HAL 骨架文件 (generated/firmware/stm32_hal_skeleton/)；如需完整编译烧录请安装/启用对应的后端代码生成插件（如 @nexora/codegen-stm32hal）`,
+      path: "hardware.board.chip",
+      suggestion: "请安装并切换至 STM32Cube/HAL 后端插件，或将目标芯片切换为 esp32s3 / esp32c3 / esp32",
+    });
+  }
 
   const allSpans: SourceMapSpanRecord[] = [];
   const fileRecords: GeneratedFileRecord[] = [];
@@ -111,10 +134,12 @@ export function planEspIdfProjectFiles(
   };
 
   return {
+    backend,
     projectModelHash,
     files,
     sourceMap,
     manifest,
+    backendDiagnostics,
   };
 }
 
@@ -194,7 +219,7 @@ export class DefaultEspIdfCodeGenerator implements EspIdfCodeGenerator {
       filesWritten,
       preservedUserFiles,
       manifest: planned.manifest,
-      diagnostics: validation.diagnostics,
+      diagnostics: [...validation.diagnostics, ...planned.backendDiagnostics],
     };
   }
 }

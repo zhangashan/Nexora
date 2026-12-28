@@ -40,5 +40,14 @@ export * from "./contextBuilder.js";
 export * from "./patchEngine.js";
 export * from "./sessionStore.js";
 export * from "./markdown.js";
+export * from "./liveRegression.js";
+export {
+  startAiLoopbackServer,
+  LOOPBACK_OPENAI_CHUNKS,
+  LOOPBACK_ANTHROPIC_CHUNKS,
+  LOOPBACK_OLLAMA_CHUNKS,
+  LOOPBACK_PATCH_OBJECT,
+} from "./loopbackServer.js";
+export type { AiLoopbackServer, AiLoopbackServerOptions, LoopbackRequestRecord } from "./loopbackServer.js";
 
 export const PACKAGE_NAME = "@nexora/ai-assistant" as const;

@@ -18,6 +18,9 @@ import AiAssistantDock from "../integration/AiAssistantDock.vue";
 import BuildToolchainPanel from "../integration/BuildToolchainPanel.vue";
 import SerialMonitorPanel from "@nexora/device-service/components/SerialMonitorPanel.vue";
 import LiveDebugPanel from "@nexora/live-debug/components/LiveDebugPanel.vue";
+import PluginManagerPanel from "../extensions/PluginManagerPanel.vue";
+import JtagDebugPanel from "../extensions/JtagDebugPanel.vue";
+import LocalAgentSettingsPanel from "../extensions/LocalAgentSettingsPanel.vue";
 import NxIcon from "../ds/NxIcon.vue";
 
 const props = defineProps<{
@@ -27,6 +30,7 @@ const props = defineProps<{
 const projectStore = useProjectStore();
 const layout = useLayoutStore();
 const buildPanelRef = ref<InstanceType<typeof BuildToolchainPanel> | null>(null);
+const extensionsTab = ref<"plugins" | "agent">("plugins");
 
 const slotContext = computed<WorkspaceSlotContext>(() => ({
   project: projectStore.project,
@@ -38,12 +42,13 @@ const slotContext = computed<WorkspaceSlotContext>(() => ({
   },
 }));
 
-const leftTabs: Array<{ id: LeftNavTab; label: string; icon: "folder" | "screen" | "layers" | "widget" | "image" }> = [
+const leftTabs: Array<{ id: LeftNavTab; label: string; icon: "folder" | "screen" | "layers" | "widget" | "image" | "sparkles" }> = [
   { id: "project", label: "项目", icon: "folder" },
   { id: "pages", label: "页面", icon: "screen" },
   { id: "tree", label: "控件树", icon: "layers" },
   { id: "widgets", label: "组件库", icon: "widget" },
   { id: "assets", label: "资源", icon: "image" },
+  { id: "extensions", label: "扩展", icon: "sparkles" },
 ];
 
 function startResize(side: "left" | "right" | "bottom", startEvent: MouseEvent) {
@@ -160,6 +165,12 @@ onUnmounted(() => window.removeEventListener("keydown", handleGlobalShortcuts));
             </li>
           </ul>
         </div>
+        <div v-else-if="layout.leftTab === 'extensions'" class="proj-overview">
+          <h4>扩展能力</h4>
+          <button class="open-assets-btn" @click="() => { layout.centerView = 'extensions'; extensionsTab = 'plugins'; }">插件管理器</button>
+          <button class="open-assets-btn secondary-btn" @click="() => { layout.centerView = 'extensions'; extensionsTab = 'agent'; }">Local Agent 设置</button>
+          <button class="open-assets-btn secondary-btn" @click="() => { layout.bottomOpen = true; layout.bottomTab = 'jtag'; }">打开 JTAG/GDB 面板</button>
+        </div>
       </aside>
       <div v-if="layout.leftOpen" class="splitter-v" @mousedown="startResize('left', $event)" />
 
@@ -188,6 +199,18 @@ onUnmounted(() => window.removeEventListener("keydown", handleGlobalShortcuts));
               <HardwareConfigHost v-else />
             </slot>
           </template>
+
+          <div v-else-if="layout.centerView === 'extensions'" class="extensions-host">
+            <div class="ext-tabs">
+              <button :class="{ active: extensionsTab === 'plugins' }" @click="extensionsTab = 'plugins'">插件管理</button>
+              <button :class="{ active: extensionsTab === 'agent' }" @click="extensionsTab = 'agent'">Local Agent</button>
+              <button class="linkish" @click="() => { layout.bottomOpen = true; layout.bottomTab = 'jtag'; }">打开底部 JTAG/GDB</button>
+            </div>
+            <div class="ext-body">
+              <PluginManagerPanel v-if="extensionsTab === 'plugins'" />
+              <LocalAgentSettingsPanel v-else />
+            </div>
+          </div>
         </main>
 
         <div v-if="layout.bottomOpen" class="splitter-h" @mousedown="startResize('bottom', $event)" />
@@ -218,6 +241,11 @@ onUnmounted(() => window.removeEventListener("keydown", handleGlobalShortcuts));
                   :project="projectStore.project"
                   :port="projectStore.deviceStack.defaultPort"
                 />
+              </slot>
+            </template>
+            <template #bottom-jtag="slotProps">
+              <slot name="bottom-jtag" v-bind="slotProps">
+                <JtagDebugPanel />
               </slot>
             </template>
           </BottomPanel>
@@ -340,6 +368,50 @@ onUnmounted(() => window.removeEventListener("keydown", handleGlobalShortcuts));
   flex: 1;
   min-height: 0;
   overflow: hidden;
+}
+.extensions-host {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--nx-color-background);
+}
+.ext-tabs {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--nx-color-border-subtle);
+  background: var(--nx-color-background-elevated);
+}
+.ext-tabs button {
+  border: none;
+  background: transparent;
+  color: var(--nx-color-text-muted);
+  font-size: 12px;
+  padding: 5px 10px;
+  border-radius: var(--nx-radius-sm);
+  cursor: pointer;
+}
+.ext-tabs button.active {
+  background: var(--nx-color-primary-muted);
+  color: var(--nx-color-primary);
+  font-weight: 500;
+}
+.ext-tabs .linkish {
+  margin-left: auto;
+  color: var(--nx-color-primary);
+}
+.ext-body {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.secondary-btn {
+  margin-top: 6px;
+  background: var(--nx-color-surface) !important;
+  color: var(--nx-color-text) !important;
+  border: 1px solid var(--nx-color-border) !important;
 }
 .bottom-dock {
   flex-shrink: 0;
