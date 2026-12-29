@@ -2,6 +2,9 @@
 import React from 'react';
 import {mount} from 'enzyme';
 import ScreenRenderer, {formatBindingValue, resolveProp} from './ScreenRenderer.jsx';
+import {createBlankProject} from '@nexora/contracts';
+import {loadProjectState} from '../core';
+import {addAssetToProject, createAssetEntry, removeAssetFromProject} from '../designer/asset-ops';
 import {COMMON_WIDGET_TYPES, createWidget} from '../designer/page-ops';
 
 describe('screen-render/ScreenRenderer', () => {
@@ -184,6 +187,60 @@ describe('screen-render/ScreenRenderer', () => {
         wrapper.find('[data-testid="screen-render-widget-w_disabled"]').simulate('click');
         expect(onWidgetEvent.mock.calls.length).toBe(callsBefore);
 
+        wrapper.unmount();
+    });
+
+    test('支持从 ProjectStore 自动解析已导入图片资源（舞台不传 assets 也能渲染）及加载失败回退占位', () => {
+        loadProjectState(createBlankProject());
+        const entry = createAssetEntry({
+            id: 'asset_img_stage',
+            name: 'stage.png',
+            kind: 'image',
+            mimeType: 'image/png',
+            ext: 'png',
+            sizeBytes: 256
+        });
+        addAssetToProject(entry, 'QUJD');
+
+        const page = {
+            id: 'page_stage_img',
+            width: 240,
+            height: 320,
+            backgroundColor: '#0F172A',
+            widgets: [{
+                id: 'w_img_store',
+                type: 'image',
+                x: 10,
+                y: 10,
+                width: 80,
+                height: 80,
+                zIndex: 1,
+                visible: true,
+                props: {assetId: 'asset_img_stage', src: '', alt: '舞台图', fit: 'contain'},
+                style: {},
+                bindings: [],
+                assetRefs: ['asset_img_stage']
+            }]
+        };
+
+        // 不传 assets/extraFiles，模拟 NexoraStage 调用
+        const wrapper = mount(
+            <ScreenRenderer
+                mode="run"
+                page={page}
+            />
+        );
+        expect(wrapper.find('[data-image-placeholder="false"]').length).toBe(1);
+        expect(wrapper.find('img').prop('src')).toBe('data:image/png;base64,QUJD');
+
+        // 模拟图片加载失败自动回退占位图
+        wrapper.find('img').simulate('error');
+        expect(wrapper.find('[data-image-placeholder="true"]').length).toBe(1);
+
+        // 删除资源后重新渲染也回退占位图
+        removeAssetFromProject('asset_img_stage');
+        wrapper.setProps({page: Object.assign({}, page)});
+        expect(wrapper.find('[data-image-placeholder="true"]').length).toBe(1);
         wrapper.unmount();
     });
 });

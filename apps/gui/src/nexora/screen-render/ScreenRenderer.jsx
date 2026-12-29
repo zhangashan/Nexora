@@ -1,6 +1,8 @@
 import PropTypes from 'prop-types';
 import React from 'react';
 import bindAll from 'lodash.bindall';
+import {getProjectState} from '../core';
+import ScreenImage, {isValidImageSrc} from './ScreenImage.jsx';
 
 // 设计器画布、页面缩略图与舞台共用的屏幕渲染器。
 // 所有坐标均为屏幕逻辑像素（基准 240×320），通过 scale 等比缩放。
@@ -447,73 +449,64 @@ const renderGauge = (widget, ctx) => {
     );
 };
 
-const isValidImageSrc = src => (
-    typeof src === 'string' &&
-    /^(https?:\/\/|data:image\/|\/|\.\/)/.test(src.trim())
-);
+/**
+ * 从显式传入的 assets/extraFiles 或核心 ProjectStore 中解析图片资源的 Data URL。
+ * 确保设计器画布与右侧舞台（未显式传 assets 时）均可真实渲染已导入图片。
+ * @param {string} assetId 资源 ID
+ * @param {Array} [assetsProp] 显式传入的资源列表
+ * @param {object} [extraFilesProp] 显式传入的 extraFiles
+ * @returns {string} 图片 Data URL 或空字符串
+ */
+export const resolveAssetImageUrl = (assetId, assetsProp, extraFilesProp) => {
+    if (!assetId) return '';
+    let entries = assetsProp;
+    let extraFiles = extraFilesProp;
+    if (!entries || !extraFiles) {
+        try {
+            const st = getProjectState();
+            const proj = st && st.project;
+            if (!entries && proj && proj.assets) entries = proj.assets.entries;
+            if (!extraFiles && proj) extraFiles = proj.extraFiles;
+        } catch (e) {
+            // 忽略未初始化 store
+        }
+    }
+    const entry = (entries || []).find(a => a && a.id === assetId);
+    if (!entry) return '';
+    if (typeof entry.dataUrl === 'string' && isValidImageSrc(entry.dataUrl)) {
+        return entry.dataUrl.trim();
+    }
+    if (entry.relativePath && extraFiles) {
+        const b64 = extraFiles[`assets/${entry.relativePath}`];
+        if (typeof b64 === 'string' && b64) {
+            return `data:${entry.mimeType || 'image/png'};base64,${b64}`;
+        }
+    }
+    return '';
+};
 
 const renderImage = (widget, ctx) => {
     const style = widget.style || {};
     const props = widget.props || {};
-    const src = resolveProp(widget, 'src', ctx.values, ctx.widgetOverrides);
+    const assetId = props.assetId || (widget.assetRefs && widget.assetRefs[0]) || '';
+    const assetUrl = assetId ? resolveAssetImageUrl(assetId, ctx.assets, ctx.extraFiles) : '';
+    const fallbackSrc = resolveProp(widget, 'src', ctx.values, ctx.widgetOverrides);
+    const src = assetUrl || (typeof fallbackSrc === 'string' ? fallbackSrc : '');
     const fit = props.fit || 'contain';
-    const alt = props.alt || props.assetId || '图片';
-    const valid = isValidImageSrc(src);
+    const alt = props.alt || assetId || '图片';
+    const boxStyle = Object.assign(baseBox(widget), {
+        backgroundColor: style.backgroundColor || '#1E293B',
+        justifyContent: 'center',
+        flexDirection: 'column',
+        color: '#94A3B8'
+    });
     return (
-        <div
-            data-image-placeholder={valid ? 'false' : 'true'}
-            style={Object.assign(baseBox(widget), {
-                backgroundColor: style.backgroundColor || '#1E293B',
-                justifyContent: 'center',
-                flexDirection: 'column',
-                color: '#94A3B8'
-            })}
-        >
-            {valid ? (
-                <img
-                    alt={String(alt)}
-                    src={String(src).trim()}
-                    style={{
-                        width: '100%',
-                        height: '100%',
-                        objectFit: fit,
-                        display: 'block'
-                    }}
-                />
-            ) : (
-                <React.Fragment>
-                    <svg
-                        height="28"
-                        viewBox="0 0 24 24"
-                        width="28"
-                    >
-                        <rect
-                            fill="none"
-                            height="18"
-                            rx="2"
-                            stroke="#64748B"
-                            strokeWidth="1.5"
-                            width="20"
-                            x="2"
-                            y="3"
-                        />
-                        <circle
-                            cx="8.5"
-                            cy="8.5"
-                            fill="#64748B"
-                            r="1.8"
-                        />
-                        <path
-                            d="M3 18 L9 12 L13 16 L16 13 L21 18"
-                            fill="none"
-                            stroke="#64748B"
-                            strokeWidth="1.5"
-                        />
-                    </svg>
-                    <span style={{fontSize: 10, marginTop: 2, color: '#94A3B8'}}>{String(alt)}</span>
-                </React.Fragment>
-            )}
-        </div>
+        <ScreenImage
+            alt={String(alt)}
+            boxStyle={boxStyle}
+            fit={fit}
+            src={src}
+        />
     );
 };
 
@@ -681,7 +674,7 @@ class ScreenRenderer extends React.Component {
     }
 
     render () {
-        const {page, values, widgetOverrides, scale, mode, onWidgetEvent, overlay} = this.props;
+        const {page, values, widgetOverrides, assets, extraFiles, scale, mode, onWidgetEvent, overlay} = this.props;
         if (!page) return null;
         const s = typeof scale === 'number' && scale > 0 ? scale : 1;
         const width = num(page.width, 240);
@@ -694,6 +687,8 @@ class ScreenRenderer extends React.Component {
         const ctx = {
             values,
             widgetOverrides,
+            assets,
+            extraFiles,
             interactive,
             handleSliderChange: this.handleSliderChange
         };
@@ -772,6 +767,8 @@ ScreenRenderer.propTypes = {
     }),
     values: PropTypes.objectOf(PropTypes.oneOfType([PropTypes.bool, PropTypes.number, PropTypes.string])),
     widgetOverrides: PropTypes.objectOf(PropTypes.shape({})),
+    assets: PropTypes.arrayOf(PropTypes.shape({})),
+    extraFiles: PropTypes.objectOf(PropTypes.string),
     scale: PropTypes.number,
     mode: PropTypes.oneOf(['design', 'run']),
     onWidgetEvent: PropTypes.func,
