@@ -16,6 +16,10 @@ import {
 export interface EmbeddableAssetEntry extends AssetEntry {
   /** 可选内联 Base64 或 data URI（图片/音频/二进制原始字节） */
   dataBase64?: string;
+  /** 资源抽屉保存的 Data URL */
+  dataUrl?: string;
+  /** 兼容使用完整路径的旧资源条目 */
+  path?: string;
   /** 可选内联字节数组 */
   bytes?: number[];
   /** 音频采样率（Hz，默认 16000） */
@@ -34,18 +38,160 @@ export function audioAssetSymbol(assetId: string): string {
   return "nexora_audio_" + sanitizeCIdentifier(assetId);
 }
 
-function decodeInlineBytes(entry: EmbeddableAssetEntry): Uint8Array | null {
-  if (Array.isArray(entry.bytes) && entry.bytes.length > 0) {
-    return Uint8Array.from(entry.bytes, (b) => Number(b) & 0xff);
+function nonEmpty(bytes: Uint8Array): Uint8Array | null {
+  return bytes.length > 0 ? bytes : null;
+}
+
+function encodeUtf8(text: string): Uint8Array {
+  return new Uint8Array(Buffer.from(text, "utf8"));
+}
+
+/** 按字节解码百分号序列，避免非 UTF-8 字节或孤立的 % 导致解码失败。 */
+function decodePercentBytes(text: string): Uint8Array {
+  const src = encodeUtf8(text);
+  const out = new Uint8Array(src.length);
+  const hex = (c: number): number => {
+    if (c >= 48 && c <= 57) return c - 48;
+    if (c >= 65 && c <= 70) return c - 55;
+    if (c >= 97 && c <= 102) return c - 87;
+    return -1;
+  };
+  let len = 0;
+  for (let i = 0; i < src.length; i++) {
+    if (src[i] === 37 && i + 2 < src.length) {
+      const hi = hex(src[i + 1]!);
+      const lo = hex(src[i + 2]!);
+      if (hi >= 0 && lo >= 0) {
+        out[len++] = hi * 16 + lo;
+        i += 2;
+        continue;
+      }
+    }
+    out[len++] = src[i]!;
   }
+  return out.slice(0, len);
+}
+
+function decodeStrictBase64(text: string): Uint8Array | null {
+  const compact = text.replace(/[ \t\r\n\f]/g, "");
+  if (!compact || compact.length % 4 === 1) return null;
+  let end = compact.length;
+  let padding = 0;
+  while (end > 0 && compact.charCodeAt(end - 1) === 61 && padding < 2) {
+    end--;
+    padding++;
+  }
+  if (padding > 0 && compact.length % 4 !== 0) return null;
+  for (let i = 0; i < end; i++) {
+    const c = compact.charCodeAt(i);
+    const ok =
+      (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) ||
+      c === 43 || c === 47 || c === 45 || c === 95;
+    if (!ok) return null;
+  }
+  return nonEmpty(new Uint8Array(Buffer.from(compact, "base64")));
+}
+
+function isDataUrl(text: string): boolean {
+  return text.slice(0, 5).toLowerCase() === "data:";
+}
+
+function decodeDataUrl(text: string): Uint8Array | null {
+  const raw = text.trim();
+  if (!isDataUrl(raw)) return null;
+  const comma = raw.indexOf(",");
+  if (comma < 0) return null;
+  const meta = raw.slice(5, comma).trim().toLowerCase();
+  const payload = raw.slice(comma + 1);
+  if (meta === "base64" || meta.endsWith(";base64")) {
+    let b64 = payload;
+    if (payload.includes("%")) {
+      // Base64 在 Data URL 中也可能经过百分号编码。
+      b64 = "";
+      const decoded = decodePercentBytes(payload);
+      for (let i = 0; i < decoded.length; i += 8192) {
+        b64 += String.fromCharCode(...decoded.subarray(i, i + 8192));
+      }
+    }
+    return decodeStrictBase64(b64);
+  }
+  return nonEmpty(decodePercentBytes(payload));
+}
+
+function decodeBinaryValue(value: unknown): Uint8Array | null {
+  if (value instanceof Uint8Array) return nonEmpty(new Uint8Array(value));
+  if (ArrayBuffer.isView(value)) {
+    return nonEmpty(new Uint8Array(value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength)));
+  }
+  if (value instanceof ArrayBuffer || Object.prototype.toString.call(value) === "[object ArrayBuffer]") {
+    return nonEmpty(new Uint8Array((value as ArrayBuffer).slice(0)));
+  }
+  if (Array.isArray(value) && value.length > 0) {
+    return Uint8Array.from(value, (b) => Number(b) & 0xff);
+  }
+  return null;
+}
+
+function tryDecode(fn: () => Uint8Array | null): Uint8Array | null {
+  try {
+    return fn();
+  } catch {
+    return null;
+  }
+}
+
+function decodeProjectFile(value: unknown): Uint8Array | null {
+  if (typeof value !== "string") return decodeBinaryValue(value);
+  if (value.length === 0) return null;
+  const trimmed = value.trim();
+  if (isDataUrl(trimmed)) return decodeDataUrl(trimmed);
+  // 资源抽屉和 .nexora 归档以 Base64 保存 extraFiles；其他文本按 UTF-8 原样嵌入。
+  return decodeStrictBase64(trimmed) ?? encodeUtf8(value);
+}
+
+function decodeInlineBytes(entry: EmbeddableAssetEntry, project?: NexoraProject): Uint8Array | null {
+  const bytes = tryDecode(() => decodeBinaryValue(entry.bytes));
+  if (bytes) return bytes;
+
   if (typeof entry.dataBase64 === "string" && entry.dataBase64.trim().length > 0) {
     const raw = entry.dataBase64.trim();
-    const b64 = raw.includes(",") ? raw.slice(raw.indexOf(",") + 1) : raw;
-    try {
-      const buf = Buffer.from(b64, "base64");
-      if (buf.length > 0) return new Uint8Array(buf);
-    } catch {
-      return null;
+    const decoded = tryDecode(() => {
+      if (isDataUrl(raw) && !raw.slice(0, Math.max(0, raw.indexOf(","))).toLowerCase().endsWith(";base64")) {
+        return decodeDataUrl(raw);
+      }
+      const b64 = raw.includes(",") ? raw.slice(raw.indexOf(",") + 1) : raw;
+      return nonEmpty(new Uint8Array(Buffer.from(b64, "base64")));
+    });
+    if (decoded) return decoded;
+  }
+
+  if (typeof entry.dataUrl === "string") {
+    const dataUrl = entry.dataUrl;
+    const decoded = tryDecode(() => decodeDataUrl(dataUrl));
+    if (decoded) return decoded;
+  }
+
+  const extraFiles = (project as any)?.extraFiles;
+  if (extraFiles && typeof extraFiles === "object") {
+    const keys: string[] = [];
+    const addKey = (k: unknown) => {
+      if (typeof k === "string" && k.length > 0 && !keys.includes(k)) keys.push(k);
+    };
+    addKey(entry.path);
+    if (typeof entry.relativePath === "string" && entry.relativePath) {
+      // 资源抽屉保存位置：project.extraFiles["assets/" + relativePath]
+      addKey("assets/" + entry.relativePath);
+      addKey(entry.relativePath);
+    }
+    if (typeof entry.path === "string" && entry.path && !entry.path.startsWith("assets/")) {
+      addKey("assets/" + entry.path);
+    }
+    for (const key of keys) {
+      const decoded = tryDecode(() => {
+        if (extraFiles instanceof Map) return extraFiles.has(key) ? decodeProjectFile(extraFiles.get(key)) : null;
+        return Object.prototype.hasOwnProperty.call(extraFiles, key) ? decodeProjectFile(extraFiles[key]) : null;
+      });
+      if (decoded) return decoded;
     }
   }
   return null;
@@ -202,7 +348,7 @@ export function emitAssetsComponent(project: NexoraProject): EmittedFile[] {
     const sym = imageAssetSymbol(img.id);
     const mapSym = sym + "_map";
     const { cf, bpp } = resolveLvColorFormat(img.colorFormat);
-    const inlineBytes = decodeInlineBytes(img);
+    const inlineBytes = decodeInlineBytes(img, project);
     let w = Math.max(1, Math.trunc(img.width ?? 16));
     let h = Math.max(1, Math.trunc(img.height ?? 16));
     let pixelBytes: Uint8Array;
@@ -240,7 +386,7 @@ export function emitAssetsComponent(project: NexoraProject): EmittedFile[] {
   for (const aud of audioEntries) {
     const sym = audioAssetSymbol(aud.id);
     const dataSym = sym + "_data";
-    const inlineBytes = decodeInlineBytes(aud);
+    const inlineBytes = decodeInlineBytes(aud, project);
     const audioBytes = inlineBytes ?? buildFallbackAudioPcm(32);
     const sampleRate = Math.max(8000, Math.trunc(aud.sampleRate ?? 16000));
     const channels = Math.max(1, Math.min(2, Math.trunc(aud.channels ?? 1)));
