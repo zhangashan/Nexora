@@ -1,9 +1,12 @@
-import type { BlocksIrConverter, Diagnostic } from "@nexora/contracts";
+import type { BlocksIrConverter } from "@nexora/contracts";
+import { blocksToIr } from "./toIr.js";
+import { irToBlocks } from "./toBlocks.js";
 
-const todo: Diagnostic = { code: "NOT_IMPLEMENTED", severity: "error", message: "blocks-ir 尚未实现" };
+export { blocksToIr } from "./toIr.js";
+export { irToBlocks } from "./toBlocks.js";
 
-/** 占位：未实现时明确失败。 */
+/** Scratch 3 积木 ⇄ 统一 IR 转换器。 */
 export const blocksIr: BlocksIrConverter = {
-  toIr: (project) => ({ ok: false, ir: project.logic.ir, diagnostics: [todo] }),
-  toBlocks: (_ir, project) => ({ ok: false, vmProject: project.logic.blocks.vmProject, diagnostics: [todo] }),
+  toIr: blocksToIr,
+  toBlocks: irToBlocks,
 };

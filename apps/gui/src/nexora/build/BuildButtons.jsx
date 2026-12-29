@@ -22,7 +22,12 @@ const BuildButtons = ({vm}) => {
     const controller = getBuildController();
     const force = useReducer(n => n + 1, 0)[1];
     const state = controller.getState();
-    const {build: handleBuild, flash: handleFlash, cancel: handleCancel} = controller;
+    const {
+        build: handleBuild,
+        flash: handleFlash,
+        cancel: handleCancel,
+        toggleSimulation: handleToggleSim
+    } = controller;
 
     useEffect(() => {
         controller.connect();
@@ -40,7 +45,8 @@ const BuildButtons = ({vm}) => {
     let text = tr(job.cancelled ? 'cancelled' : 'idle');
     if (job.status !== 'idle') text = tr(kind + SUFFIX[job.status]);
     if (job.status === 'running') text = `${text} ${job.percent}%`;
-    const detail = ERROR_KEYS[job.errorCode] ? tr(ERROR_KEYS[job.errorCode]) : job.message;
+    const fallbackErr = ERROR_KEYS[job.errorCode] ? tr(ERROR_KEYS[job.errorCode]) : '';
+    const detail = job.message || fallbackErr;
     if (job.status === 'failed' && detail) text = `${text}：${detail}`;
 
     let title = detail || text;
@@ -52,6 +58,7 @@ const BuildButtons = ({vm}) => {
         <div
             className={styles.bar}
             data-has-vm={vm ? 'true' : 'false'}
+            data-simulated={state.simulationMode ? 'true' : 'false'}
             data-state={job.status}
             data-testid="build-build-buttons"
         >
@@ -89,6 +96,15 @@ const BuildButtons = ({vm}) => {
                 onClick={handleFlash}
             >{tr('flash')}</button>
             <button
+                aria-pressed={state.simulationMode}
+                className={classNames(styles.simToggle, {[styles.simToggleActive]: state.simulationMode})}
+                data-testid="build-sim-toggle"
+                disabled={busy}
+                title={tr('simToggleHint')}
+                type="button"
+                onClick={handleToggleSim}
+            >{tr('simulated')}</button>
+            <button
                 aria-live="polite"
                 className={classNames(styles.status, styles[job.status])}
                 data-state={job.status}
@@ -99,13 +115,13 @@ const BuildButtons = ({vm}) => {
             >
                 <span className={styles.dot} />
                 <span className={styles.text}>{text}</span>
+                {state.simulationMode ? (
+                    <span
+                        className={styles.badge}
+                        data-testid="build-simulated"
+                    >{tr('simulated')}</span>
+                ) : null}
             </button>
-            {controller.simulated ? (
-                <span
-                    className={styles.badge}
-                    data-testid="build-simulated"
-                >{tr('simulated')}</span>
-            ) : null}
         </div>
     );
 };

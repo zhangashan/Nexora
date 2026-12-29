@@ -30,8 +30,13 @@ export const SUPPORTED_IR_OPS: Readonly<Record<string, string>> = {
   "timer.reset": "",
   "log.print": "text",
   "log.print_var": "varId",
+  "uart.send": "busId, payload",
   "event.emit": "message",
   "event.emit_wait": "message",
+  "fn.define": "name, params?",
+  "fn.call": "name, args?",
+  "fn.call_c": "name",
+  "fn.return": "value?",
   "raw_c": "rawCode",
 };
 
@@ -40,7 +45,9 @@ export const SUPPORTED_IR_EXPRS: readonly string[] = [
   "var.get", "expr.add", "expr.sub", "expr.mul", "expr.div", "expr.mod", "expr.random",
   "expr.gt", "expr.lt", "expr.eq", "expr.and", "expr.or", "expr.not",
   "expr.concat", "expr.length", "expr.round", "expr.math",
-  "gpio.read", "adc.read", "ui.get_value", "ui.is_page", "timer.millis",
+  "gpio.read", "adc.read", "sensor.read", "sensor.chip_temp",
+  "ui.get_value", "ui.is_page", "timer.millis",
+  "uart.received_line", "fn.arg",
 ];
 
 export function isSupportedIrOp(op: string): boolean {
@@ -54,7 +61,7 @@ export const CONST_IR_PARAMS: Readonly<Record<string, readonly string[]>> = {
   "ui.set_text": ["widgetId"],
   "ui.get_value": ["widgetId"],
   "ui.set_value": ["widgetId"],
-  "ui.set_style": ["widgetId","property"],
+  "ui.set_style": ["widgetId", "property"],
   "ui.set_visible": ["widgetId"],
   "ui.set_enabled": ["widgetId"],
   "ui.navigate": ["pageId"],
@@ -62,24 +69,30 @@ export const CONST_IR_PARAMS: Readonly<Record<string, readonly string[]>> = {
   "gpio.write": ["pinId"],
   "gpio.read": ["pinId"],
   "gpio.toggle": ["pinId"],
-  "adc.read": ["pinId","unit"],
+  "adc.read": ["pinId", "unit"],
   "pwm.set_duty": ["pinId"],
+  "sensor.read": ["periphId", "metric"],
   "device.led": ["periphId"],
   "device.buzzer": ["periphId"],
   "device.servo": ["periphId"],
   "device.motor_power": ["periphId"],
-  "device.motor": ["periphId","direction"],
+  "device.motor": ["periphId", "direction"],
   "device.relay": ["periphId"],
   "log.print_var": ["varId"],
+  "uart.send": ["busId"],
   "ctrl.stop": ["scope"],
   "expr.math": ["func"],
   "var.get": ["varId"],
   "var.set": ["varId"],
   "var.change": ["varId"],
+  "fn.define": ["name", "params"],
+  "fn.call": ["name"],
+  "fn.call_c": ["name"],
+  "fn.arg": ["name"],
   "raw_c": ["rawCode"],
 };
 
-/** 首批传感器驱动（peripheral.config.driver）。ID 与 block-catalog 一致，固件驱动尚未实现。 */
+/** 首批传感器驱动（peripheral.config.driver）。ID 与 block-catalog 一致。 */
 export const SENSOR_DRIVERS: Readonly<Record<string, readonly string[]>> = {
   dht11: ["temperature", "humidity"],
   dht22: ["temperature", "humidity"],

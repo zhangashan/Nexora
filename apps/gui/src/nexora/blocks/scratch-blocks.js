@@ -43,7 +43,28 @@ export const customizeScratchBlocks = ScratchBlocks => {
     };
 };
 
+const makeTextBlockXml = (type, input, def) =>
+    `<block type="${type}"><value name="${input}">` +
+    `<shadow type="text"><field name="TEXT">${def}</field></shadow></value></block>`;
+
+const NXFUNC_XML = [
+    makeTextBlockXml('nxfunc_return', 'VALUE', '0'),
+    makeTextBlockXml('nxfunc_callC', 'NAME', 'user_fn'),
+    makeTextBlockXml('nxfunc_rawC', 'CODE', '')
+];
+
+export const buildProcedureCategoryBlocks = (ScratchBlocks, ws) => {
+    const base = ScratchBlocks.Procedures && typeof ScratchBlocks.Procedures.flyoutCategory === 'function' ?
+        ScratchBlocks.Procedures.flyoutCategory(ws) : [];
+    if (!ScratchBlocks.Xml || typeof ScratchBlocks.Xml.textToDom !== 'function') return base;
+    const extra = NXFUNC_XML.map(xml => ScratchBlocks.Xml.textToDom(`<xml>${xml}</xml>`).firstChild);
+    return base.concat(extra);
+};
+
 export const installDataCategory = (ScratchBlocks, workspace) => {
     workspace.registerToolboxCategoryCallback('VARIABLE', ws =>
         ScratchBlocks.DataCategory(ws).filter(isKeptDataItem));
+    // 自制积木分类为 custom="PROCEDURE"，在回调中追加 nxfunc_* 积木以便工具箱显示。
+    workspace.registerToolboxCategoryCallback('PROCEDURE', ws =>
+        buildProcedureCategoryBlocks(ScratchBlocks, ws));
 };

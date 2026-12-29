@@ -248,6 +248,11 @@ export function emitBspComponent(project: NexoraProject): EmittedFile[] {
   hb.line("esp_err_t nexora_bsp_pwm_set_ex(int gpio_num, uint32_t freq_hz, uint8_t bits, uint32_t duty_permille);");
   hb.line("int32_t nexora_bsp_adc_read(int gpio_num);");
   hb.line("int32_t nexora_bsp_adc_read_mv(int gpio_num);");
+  hb.line("float nexora_bsp_sensor_read_dht(int gpio_num, bool is_dht22, bool is_humidity);");
+  hb.line("float nexora_bsp_sensor_read_ds18b20(int gpio_num);");
+  hb.line("float nexora_bsp_sensor_read_chip_temp(void);");
+  hb.line("esp_err_t nexora_bsp_uart_send(int uart_num, int tx_gpio, int rx_gpio, int baud_rate, const char *payload);");
+  hb.line("bool nexora_bsp_uart_read_line(int uart_num, int tx_gpio, int rx_gpio, int baud_rate, char *out_buf, size_t out_cap);");
   hb.line("");
   hb.line("#ifdef __cplusplus");
   hb.line("}");
@@ -277,6 +282,14 @@ export function emitBspComponent(project: NexoraProject): EmittedFile[] {
     }
   }
   sb.line('#include "driver/ledc.h"');
+  sb.line('#include "driver/uart.h"');
+  sb.line('#include "soc/soc_caps.h"');
+  sb.line("#if SOC_TEMP_SENSOR_SUPPORTED");
+  sb.line('#include "driver/temperature_sensor.h"');
+  sb.line("#endif");
+  sb.line('#include "esp_rom_sys.h"');
+  sb.line('#include "freertos/FreeRTOS.h"');
+  sb.line('#include "freertos/portmacro.h"');
   sb.line('#include "esp_adc/adc_oneshot.h"');
   sb.line('#include "esp_adc/adc_cali.h"');
   sb.line('#include "esp_adc/adc_cali_scheme.h"');
@@ -654,6 +667,261 @@ int32_t nexora_bsp_adc_read_mv(int gpio_num) {
     }
     int mv = 0;
     return adc_cali_raw_to_voltage(s_adc_cali[unit], raw, &mv) == ESP_OK ? mv : -1;
+}
+
+/* ---- 传感器驱动：DHT11 / DHT22 / DS18B20 / 芯片内部温度 ---- */
+#define NEXORA_SENSOR_CACHE_MAX 8
+typedef struct {
+    int gpio;
+    float temp;
+    float hum;
+    int64_t last_us;
+    bool has_val;
+    bool err_logged;
+} nexora_sensor_cache_t;
+
+static nexora_sensor_cache_t s_sensor_cache[NEXORA_SENSOR_CACHE_MAX];
+static size_t s_sensor_cache_count = 0;
+static portMUX_TYPE s_sensor_mux = portMUX_INITIALIZER_UNLOCKED;
+
+static nexora_sensor_cache_t *nexora_sensor_slot(int gpio_num) {
+    for (size_t i = 0; i < s_sensor_cache_count; i++) {
+        if (s_sensor_cache[i].gpio == gpio_num) return &s_sensor_cache[i];
+    }
+    if (s_sensor_cache_count < NEXORA_SENSOR_CACHE_MAX) {
+        nexora_sensor_cache_t *slot = &s_sensor_cache[s_sensor_cache_count++];
+        memset(slot, 0, sizeof(*slot));
+        slot->gpio = gpio_num;
+        return slot;
+    }
+    return &s_sensor_cache[0];
+}
+
+static bool nexora_dht_wait_level(int gpio_num, int expected, int timeout_us) {
+    int elapsed = 0;
+    while (gpio_get_level((gpio_num_t)gpio_num) != expected) {
+        if (elapsed++ >= timeout_us) return false;
+        esp_rom_delay_us(1);
+    }
+    return true;
+}
+
+float nexora_bsp_sensor_read_dht(int gpio_num, bool is_dht22, bool is_humidity) {
+    if (gpio_num < 0) return 0.0f;
+    nexora_sensor_cache_t *slot = nexora_sensor_slot(gpio_num);
+    int64_t now = esp_timer_get_time();
+    if (slot->has_val && (now - slot->last_us) < 1500000LL) {
+        return is_humidity ? slot->hum : slot->temp;
+    }
+
+    uint8_t data[5] = {0};
+    gpio_set_direction((gpio_num_t)gpio_num, GPIO_MODE_OUTPUT);
+    gpio_set_level((gpio_num_t)gpio_num, 0);
+    esp_rom_delay_us(is_dht22 ? 1200 : 18500);
+    gpio_set_level((gpio_num_t)gpio_num, 1);
+    esp_rom_delay_us(30);
+    gpio_set_direction((gpio_num_t)gpio_num, GPIO_MODE_INPUT);
+    gpio_set_pull_mode((gpio_num_t)gpio_num, GPIO_PULLUP_ONLY);
+
+    bool ok = true;
+    portENTER_CRITICAL(&s_sensor_mux);
+    if (!nexora_dht_wait_level(gpio_num, 0, 100) ||
+        !nexora_dht_wait_level(gpio_num, 1, 100) ||
+        !nexora_dht_wait_level(gpio_num, 0, 100)) {
+        ok = false;
+    } else {
+        for (int i = 0; i < 40; i++) {
+            if (!nexora_dht_wait_level(gpio_num, 1, 80)) { ok = false; break; }
+            esp_rom_delay_us(35);
+            if (gpio_get_level((gpio_num_t)gpio_num) == 1) {
+                data[i / 8] |= (uint8_t)(1u << (7 - (i % 8)));
+                if (!nexora_dht_wait_level(gpio_num, 0, 80)) { ok = false; break; }
+            }
+        }
+    }
+    portEXIT_CRITICAL(&s_sensor_mux);
+
+    uint8_t sum = (uint8_t)(data[0] + data[1] + data[2] + data[3]);
+    if (ok && sum == data[4]) {
+        if (is_dht22) {
+            uint16_t raw_h = (uint16_t)((data[0] << 8) | data[1]);
+            uint16_t raw_t = (uint16_t)(((data[2] & 0x7Fu) << 8) | data[3]);
+            slot->hum = (float)raw_h * 0.1f;
+            slot->temp = ((data[2] & 0x80u) ? -1.0f : 1.0f) * (float)raw_t * 0.1f;
+        } else {
+            slot->hum = (float)data[0] + (float)data[1] * 0.1f;
+            slot->temp = (float)data[2] + (float)data[3] * 0.1f;
+        }
+        slot->last_us = now;
+        slot->has_val = true;
+        slot->err_logged = false;
+    } else if (!slot->err_logged) {
+        slot->err_logged = true;
+        ESP_LOGW(TAG, "DHT sensor read failed on GPIO %d; keeping last value", gpio_num);
+    }
+    return is_humidity ? slot->hum : slot->temp;
+}
+
+static bool nexora_ow_reset(int gpio_num) {
+    gpio_set_direction((gpio_num_t)gpio_num, GPIO_MODE_OUTPUT);
+    gpio_set_level((gpio_num_t)gpio_num, 0);
+    esp_rom_delay_us(480);
+    gpio_set_direction((gpio_num_t)gpio_num, GPIO_MODE_INPUT);
+    gpio_set_pull_mode((gpio_num_t)gpio_num, GPIO_PULLUP_ONLY);
+    esp_rom_delay_us(70);
+    bool present = (gpio_get_level((gpio_num_t)gpio_num) == 0);
+    esp_rom_delay_us(410);
+    return present;
+}
+
+static void nexora_ow_write_byte(int gpio_num, uint8_t b) {
+    for (int i = 0; i < 8; i++) {
+        bool bit = ((b >> i) & 1u) != 0;
+        gpio_set_direction((gpio_num_t)gpio_num, GPIO_MODE_OUTPUT);
+        gpio_set_level((gpio_num_t)gpio_num, 0);
+        esp_rom_delay_us(bit ? 6 : 60);
+        gpio_set_direction((gpio_num_t)gpio_num, GPIO_MODE_INPUT);
+        esp_rom_delay_us(bit ? 64 : 10);
+    }
+}
+
+static uint8_t nexora_ow_read_byte(int gpio_num) {
+    uint8_t b = 0;
+    for (int i = 0; i < 8; i++) {
+        gpio_set_direction((gpio_num_t)gpio_num, GPIO_MODE_OUTPUT);
+        gpio_set_level((gpio_num_t)gpio_num, 0);
+        esp_rom_delay_us(6);
+        gpio_set_direction((gpio_num_t)gpio_num, GPIO_MODE_INPUT);
+        esp_rom_delay_us(9);
+        if (gpio_get_level((gpio_num_t)gpio_num) != 0) b |= (uint8_t)(1u << i);
+        esp_rom_delay_us(55);
+    }
+    return b;
+}
+
+float nexora_bsp_sensor_read_ds18b20(int gpio_num) {
+    if (gpio_num < 0) return 0.0f;
+    nexora_sensor_cache_t *slot = nexora_sensor_slot(gpio_num);
+    int64_t now = esp_timer_get_time();
+    if (slot->has_val && (now - slot->last_us) < 800000LL) {
+        return slot->temp;
+    }
+
+    bool ok = false;
+    uint8_t lsb = 0, msb = 0;
+    portENTER_CRITICAL(&s_sensor_mux);
+    if (nexora_ow_reset(gpio_num)) {
+        nexora_ow_write_byte(gpio_num, 0xCC);
+        nexora_ow_write_byte(gpio_num, 0x44);
+        portEXIT_CRITICAL(&s_sensor_mux);
+        esp_rom_delay_us(10000);
+        portENTER_CRITICAL(&s_sensor_mux);
+        if (nexora_ow_reset(gpio_num)) {
+            nexora_ow_write_byte(gpio_num, 0xCC);
+            nexora_ow_write_byte(gpio_num, 0xBE);
+            lsb = nexora_ow_read_byte(gpio_num);
+            msb = nexora_ow_read_byte(gpio_num);
+            ok = true;
+        }
+    }
+    portEXIT_CRITICAL(&s_sensor_mux);
+
+    if (ok) {
+        int16_t raw = (int16_t)(((uint16_t)msb << 8) | lsb);
+        slot->temp = (float)raw / 16.0f;
+        slot->last_us = now;
+        slot->has_val = true;
+        slot->err_logged = false;
+    } else if (!slot->err_logged) {
+        slot->err_logged = true;
+        ESP_LOGW(TAG, "DS18B20 sensor read failed on GPIO %d; keeping last value", gpio_num);
+    }
+    return slot->temp;
+}
+
+float nexora_bsp_sensor_read_chip_temp(void) {
+#if SOC_TEMP_SENSOR_SUPPORTED
+    static temperature_sensor_handle_t s_temp_handle = NULL;
+    static float s_last_chip_temp = 0.0f;
+    if (s_temp_handle == NULL) {
+        temperature_sensor_config_t cfg = TEMPERATURE_SENSOR_CONFIG_DEFAULT(-10, 80);
+        if (temperature_sensor_install(&cfg, &s_temp_handle) != ESP_OK) {
+            s_temp_handle = NULL;
+            return s_last_chip_temp;
+        }
+        if (temperature_sensor_enable(s_temp_handle) != ESP_OK) {
+            return s_last_chip_temp;
+        }
+    }
+    float val = s_last_chip_temp;
+    if (temperature_sensor_get_celsius(s_temp_handle, &val) == ESP_OK) {
+        s_last_chip_temp = val;
+    }
+    return s_last_chip_temp;
+#else
+    return 0.0f;
+#endif
+}
+
+/* ---- UART 串口发送与按行非阻塞读取 ---- */
+#define NEXORA_UART_MAX_PORTS 3
+static bool s_uart_ready[NEXORA_UART_MAX_PORTS];
+static char s_uart_rx_buf[NEXORA_UART_MAX_PORTS][129];
+static size_t s_uart_rx_len[NEXORA_UART_MAX_PORTS];
+
+static bool nexora_bsp_uart_ensure(int uart_num, int tx_gpio, int rx_gpio, int baud_rate) {
+    if (uart_num < 0 || uart_num >= NEXORA_UART_MAX_PORTS) return false;
+    if (s_uart_ready[uart_num]) return true;
+    uart_config_t ucfg = {
+        .baud_rate = baud_rate > 0 ? baud_rate : 115200,
+        .data_bits = UART_DATA_8_BITS,
+        .parity = UART_PARITY_DISABLE,
+        .stop_bits = UART_STOP_BITS_1,
+        .flow_ctrl = UART_HW_FLOWCTRL_DISABLE,
+        .source_clk = UART_SCLK_DEFAULT,
+    };
+    if (!uart_is_driver_installed((uart_port_t)uart_num)) {
+        if (uart_driver_install((uart_port_t)uart_num, 512, 0, 0, NULL, 0) != ESP_OK) return false;
+    }
+    if (uart_param_config((uart_port_t)uart_num, &ucfg) != ESP_OK) return false;
+    int tx = tx_gpio >= 0 ? tx_gpio : UART_PIN_NO_CHANGE;
+    int rx = rx_gpio >= 0 ? rx_gpio : UART_PIN_NO_CHANGE;
+    if (tx != UART_PIN_NO_CHANGE || rx != UART_PIN_NO_CHANGE) {
+        if (uart_set_pin((uart_port_t)uart_num, tx, rx, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE) != ESP_OK) return false;
+    }
+    s_uart_ready[uart_num] = true;
+    return true;
+}
+
+esp_err_t nexora_bsp_uart_send(int uart_num, int tx_gpio, int rx_gpio, int baud_rate, const char *payload) {
+    if (!nexora_bsp_uart_ensure(uart_num, tx_gpio, rx_gpio, baud_rate)) return ESP_FAIL;
+    const char *s = payload ? payload : "";
+    size_t len = strlen(s);
+    if (len > 0) uart_write_bytes((uart_port_t)uart_num, s, len);
+    const char crlf[2] = { 0x0d, 0x0a };
+    uart_write_bytes((uart_port_t)uart_num, crlf, 2);
+    return ESP_OK;
+}
+
+bool nexora_bsp_uart_read_line(int uart_num, int tx_gpio, int rx_gpio, int baud_rate, char *out_buf, size_t out_cap) {
+    if (out_buf == NULL || out_cap == 0) return false;
+    if (!nexora_bsp_uart_ensure(uart_num, tx_gpio, rx_gpio, baud_rate)) return false;
+    uint8_t ch = 0;
+    while (uart_read_bytes((uart_port_t)uart_num, &ch, 1, 0) == 1) {
+        if (ch == 0x0a) {
+            size_t len = s_uart_rx_len[uart_num];
+            while (len > 0 && s_uart_rx_buf[uart_num][len - 1] == 0x0d) len--;
+            size_t copy = len < (out_cap - 1) ? len : (out_cap - 1);
+            memcpy(out_buf, s_uart_rx_buf[uart_num], copy);
+            out_buf[copy] = 0;
+            s_uart_rx_len[uart_num] = 0;
+            return true;
+        }
+        if (s_uart_rx_len[uart_num] < 128) {
+            s_uart_rx_buf[uart_num][s_uart_rx_len[uart_num]++] = (char)ch;
+        }
+    }
+    return false;
 }
 `);
 

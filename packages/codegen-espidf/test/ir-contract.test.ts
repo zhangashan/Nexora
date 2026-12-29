@@ -22,7 +22,7 @@ const V = "var_motor_speed";
 
 describe("IR 约定", () => {
   it("支持的 op 全部来自 block-catalog，且类别一致", () => {
-    for (const op of Object.keys(SUPPORTED_IR_OPS)) expect(["logic_statement", "ui_op", "hardware_op", "custom_code"], op).toContain(catalog.getIrOp(op)?.kind);
+    for (const op of Object.keys(SUPPORTED_IR_OPS)) expect(["logic_statement", "ui_op", "hardware_op", "custom_code", "function_call"], op).toContain(catalog.getIrOp(op)?.kind);
     for (const op of SUPPORTED_IR_EXPRS) expect(["logic_expression", "variable_ref"], op).toContain(catalog.getIrOp(op)?.kind);
     for (const op of SUPPORTED_EVENT_OPS) expect(catalog.getIrOp(op)?.kind, op).toBe("event_handler");
     expect(LEGACY_OP_ALIASES).toEqual(catalog.LEGACY_OP_ALIASES);
@@ -70,7 +70,7 @@ describe("IR 约定", () => {
 
   it("sensor.read 校验驱动 ID", () => {
     const run = (driver: string, metric: string) => one("var.set", { varId: V, value: { $expr: "e" } }, [{ id: "e", kind: "logic_expression", op: "sensor.read", params: { periphId: "periph_motor_ctrl", metric } }], (p) => { p.hardware.peripherals[0].kind = "sensor"; p.hardware.peripherals[0].config.driver = driver; }).errors[0];
-    expect(run("dht22", "humidity").code).toBe("CODEGEN_UNSUPPORTED_IR_OP");
+    expect(run("dht22", "humidity")).toBeUndefined();
     expect(run("ds18b20", "humidity").code).toBe("CODEGEN_INVALID_IR_PARAM");
     expect(run("x", "temperature").code).toBe("CODEGEN_INVALID_IR_PARAM");
   });

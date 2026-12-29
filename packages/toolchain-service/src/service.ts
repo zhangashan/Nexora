@@ -25,11 +25,14 @@ import {
   type FlashOrchestratorOptions,
   type FlashStageEvent,
 } from "./flasher.js";
+import { resolveEspIdfEnvironment } from "./idfEnv.js";
 import { runPreBuildCheck, type PreBuildCheckResult } from "./precheck.js";
 import { NodeCommandRunner, type CommandRunner } from "./runner.js";
 
 export interface ToolchainServiceOptions {
   mode?: "auto" | "cli" | "simulated";
+  idfPath?: string;
+  idfToolsPath?: string;
   idfCommand?: string;
   esptoolCommand?: string;
   runner?: CommandRunner;
@@ -60,12 +63,16 @@ export class DefaultToolchainService implements ToolchainService {
     idfPath?: string;
     esptoolAvailable: boolean;
   }> {
+    const resolved = resolveEspIdfEnvironment({
+      idfPath: this.options.idfPath,
+      idfToolsPath: this.options.idfToolsPath,
+    });
     const idfCmd = this.options.idfCommand ?? "idf.py";
     const esptoolCmd = this.options.esptoolCommand ?? "esptool.py";
 
     const [idfRes, espRes] = await Promise.all([
-      this.runner.run(idfCmd, ["--version"]),
-      this.runner.run(esptoolCmd, ["version"]),
+      this.runner.run(idfCmd, ["--version"], { env: resolved.env }),
+      this.runner.run(esptoolCmd, ["version"], { env: resolved.env }),
     ]);
 
     const espIdfAvailable = idfRes.exitCode === 0;
@@ -76,7 +83,7 @@ export class DefaultToolchainService implements ToolchainService {
     return {
       espIdfAvailable,
       espIdfVersion: versionMatch ? versionMatch[1] : undefined,
-      idfPath: process.env.IDF_PATH,
+      idfPath: resolved.idfPath ?? process.env.IDF_PATH,
       esptoolAvailable: espRes.exitCode === 0,
     };
   }
@@ -100,6 +107,8 @@ export class DefaultToolchainService implements ToolchainService {
   ): Promise<BuildResult & Partial<ExtendedBuildResult>> {
     return orchestrateFirmwareBuild(projectDir, onLog, {
       mode: this.options.mode ?? "auto",
+      idfPath: this.options.idfPath,
+      idfToolsPath: this.options.idfToolsPath,
       idfCommand: this.options.idfCommand,
       runner: this.runner,
       hardwareService: this.options.hardwareService,
@@ -115,6 +124,8 @@ export class DefaultToolchainService implements ToolchainService {
   ): Promise<FlashResult & Partial<ExtendedFlashResult>> {
     return orchestrateFirmwareFlash(request, onProgress, {
       mode: this.options.mode ?? "auto",
+      idfPath: this.options.idfPath,
+      idfToolsPath: this.options.idfToolsPath,
       esptoolCommand: this.options.esptoolCommand,
       runner: this.runner,
       serialLock: this.options.serialLock,

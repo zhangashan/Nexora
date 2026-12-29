@@ -68,15 +68,16 @@ export function parseIdfSizeOutput(
   const iramMatch = /Used static IRAM:\s*(\d+)\s*bytes/i.exec(rawOutput);
   const dramTotalMatch = /Used static DRAM:\s*(\d+)\s*bytes/i.exec(rawOutput);
 
-  const flashUsedBytes = totalImgMatch ? Number.parseInt(totalImgMatch[1], 10) : 0;
   // ESP-IDF 5.x 的 esp-idf-size 以表格输出：│ DIRAM │ 145323 │ 42.52 │ 196437 │ 341760 │
   const table = new Map<string, { used: number; total: number }>();
   for (const line of rawOutput.replace(/\u001b\[[0-9;]*m/g, "").split(/\r?\n/)) {
     const cells = line.split(/[│|]/).map((c) => c.trim());
-    if (cells.length >= 7 && /^[A-Z][A-Z ]+$/.test(cells[1]) && /^\d+$/.test(cells[2])) {
+    if (cells.length >= 4 && /^[A-Za-z][A-Za-z ]+$/.test(cells[1]) && /^\d+$/.test(cells[2])) {
       table.set(cells[1], { used: Number(cells[2]), total: Number(cells[5]) || 0 });
     }
   }
+  const flashFromTable = (table.get("Flash Code")?.used ?? 0) + (table.get("Flash Data")?.used ?? 0);
+  const flashUsedBytes = totalImgMatch ? Number.parseInt(totalImgMatch[1], 10) : flashFromTable;
   const tDram = table.get("DIRAM") ?? table.get("DRAM");
   const tIram = table.get("IRAM");
   if (tDram?.total) ramTotalBytes = tDram.total + (tIram?.total ?? 0);

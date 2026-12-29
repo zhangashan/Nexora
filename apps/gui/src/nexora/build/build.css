@@ -21,3 +21,7 @@
 .settings dt { font-weight: bold; }
 .settings dd { margin: 0; }
 .hint { opacity: .7; }
+
+.sim-toggle { height: 24px; padding: 0 8px; border: 1px solid $ui-white-transparent; border-radius: 12px; background: transparent; color: $ui-white; font-size: 11px; cursor: pointer; opacity: .75; }
+.sim-toggle:hover:not(:disabled) { opacity: 1; }
+.sim-toggle-active { background: #ffbf00; border-color: #ffbf00; color: #3d2e00; opacity: 1; font-weight: bold; }

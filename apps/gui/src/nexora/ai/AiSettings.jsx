@@ -2,7 +2,8 @@ import PropTypes from 'prop-types';
 import React from 'react';
 import classNames from 'classnames';
 
-import {host} from '../core';
+import {bus, host} from '../core';
+import {loadAiProfiles, removeAiProfile, saveAiProfile} from './aiClient';
 import {
     PROTOCOLS,
     createMemorySecretStore,
@@ -16,12 +17,12 @@ import {
 } from './settingsModel';
 import styles from './ai-settings.css';
 
-// 可注入依赖：测试连接函数、密钥存储、配置读写。默认使用 core 的 host（当前为 mock HostClient）。
+// 可注入依赖：测试连接函数、密钥存储、配置读写。默认接入真实 host.ai（不可用时回退 localStorage）。
 let injected = {};
 
 /**
- * 注入依赖（用于预览、单测或接入真实 host）。
- * @param {{probe: Function, secretStore: object, profileStore: object}} deps 依赖
+ * 注入依赖（用于预览、单测或接入自定义存储）。
+ * @param {object} deps 依赖（probe、secretStore、profileStore）
  */
 export const configureAiSettings = deps => {
     injected = deps || {};
@@ -94,6 +95,11 @@ class AiSettings extends React.Component {
         this.handleToggleKey = this.handleToggleKey.bind(this);
         this.handleAllowInsecure = this.handleAllowInsecure.bind(this);
         this.handleDefaultToggle = this.handleDefaultToggle.bind(this);
+        this.handleNameChange = this.handleFieldChange('name');
+        this.handleBaseUrlChange = this.handleFieldChange('baseUrl');
+        this.handleModelChange = this.handleFieldChange('model');
+        this.handleTempChange = this.handleInferenceChange('temperature');
+        this.handleMaxTokensChange = this.handleInferenceChange('maxTokens');
         try {
             this.state.simulated = Boolean(host && host.simulated);
         } catch (e) {
@@ -103,19 +109,29 @@ class AiSettings extends React.Component {
 
     componentDidMount () {
         this.mounted = true;
-        const ai = hostAi();
-        if (!injected.profileStore && ai && ai.profiles) {
-            ai.profiles.list().then(list => {
-                if (!this.mounted || !list || !list.length) return;
-                const first = list.find(p => p.isDefault) || list[0];
-                this.setState({profiles: list}, () => this.selectProfile(first.id));
-            })
-                .catch(() => null);
-        }
+        const loader = injected.profileStore && typeof injected.profileStore.list === 'function' ?
+            () => injected.profileStore.list() :
+            loadAiProfiles;
+        Promise.resolve(loader()).then(list => {
+            if (!this.mounted || !list || !list.length) return;
+            const first = list.find(p => p.isDefault) || list[0];
+            this.setState({profiles: list}, () => this.selectProfile(first.id));
+        })
+            .catch(() => null);
     }
 
     componentWillUnmount () {
         this.mounted = false;
+    }
+
+    handleFieldChange (field) {
+        return e => this.updateDraft({[field]: e.target.value});
+    }
+
+    handleInferenceChange (field) {
+        return e => this.updateDraft({
+            inference: {...this.state.draft.inference, [field]: Number(e.target.value)}
+        });
     }
 
     handleSelectProfile (e) {
@@ -142,39 +158,48 @@ class AiSettings extends React.Component {
         this.updateDraft({isDefault: e.target.checked});
     }
 
+    updateDraft (patch) {
+        this.setState(prev => ({
+            draft: {...prev.draft, ...patch},
+            errors: {},
+            notice: ''
+        }));
+    }
+
     selectProfile (id) {
-        const p = this.state.profiles.find(x => x.id === id);
-        if (!p) return;
-        const draft = {...createProfileDraft(p.protocol), ...p, apiKey: ''};
-        this.setState({selectedId: id, draft, keyInput: '', showKey: false, errors: {}, testResult: null, notice: ''});
+        const found = this.state.profiles.find(p => p.id === id);
+        if (!found) return;
+        const draft = {...found, inference: {...(found.inference || {temperature: 0.2, maxTokens: 2048})}};
+        this.setState({
+            selectedId: id,
+            draft,
+            keyInput: '',
+            hasKey: Boolean(found.hasApiKey),
+            errors: {},
+            testResult: null,
+            notice: ''
+        });
         getSecretStore().hasKey(id)
             .then(hasKey => {
-                if (this.mounted && this.state.selectedId === id) this.setState({hasKey});
-            }, () => null);
-    }
-
-    updateDraft (patch) {
-        this.setState(prev => ({draft: {...prev.draft, ...patch}, testResult: null}));
-    }
-
-    updateInference (patch) {
-        this.setState(prev => ({
-            draft: {...prev.draft, inference: {...prev.draft.inference, ...patch}},
-            testResult: null
-        }));
+                if (this.mounted && this.state.selectedId === id) {
+                    this.setState({hasKey: Boolean(hasKey)});
+                }
+            })
+            .catch(() => null);
     }
 
     changeProtocol (protocol) {
-        const p = getProtocol(protocol);
-        this.setState(prev => ({
-            draft: {...prev.draft, protocol: p.id, baseUrl: p.defaultBaseUrl, model: p.defaultModel},
-            errors: {},
-            testResult: null
-        }));
+        const proto = getProtocol(protocol);
+        this.updateDraft({
+            protocol: proto.id,
+            baseUrl: proto.defaultBaseUrl,
+            model: proto.defaultModel
+        });
     }
 
     handleNew () {
         const draft = createProfileDraft('openai_compatible');
+        draft.name = `新配置 ${this.state.profiles.length + 1}`;
         this.setState({
             selectedId: draft.id,
             draft,
@@ -198,19 +223,24 @@ class AiSettings extends React.Component {
 
     saveProfile (draft, hasKey) {
         const stored = toStoredProfile(draft, hasKey);
-        const ai = hostAi();
-        const saver = injected.profileStore ? injected.profileStore.save :
-            (ai && ai.profiles ? p => ai.profiles.save({profile: p}) : () => Promise.resolve(stored));
-        return Promise.resolve(saver(stored)).then(() => {
-            if (!this.mounted) return stored;
+        const saver = injected.profileStore ? injected.profileStore.save : saveAiProfile;
+        return Promise.resolve(saver(stored)).then(result => {
+            const finalProfile = result || stored;
+            if (!this.mounted) return finalProfile;
             this.setState(prev => {
-                const exists = prev.profiles.some(p => p.id === stored.id);
-                let profiles = exists ? prev.profiles.map(p => (p.id === stored.id ? stored : p)) :
-                    prev.profiles.concat([stored]);
-                if (stored.isDefault) profiles = profiles.map(p => ({...p, isDefault: p.id === stored.id}));
-                return {profiles, selectedId: stored.id};
+                const exists = prev.profiles.some(p => p.id === finalProfile.id);
+                let profiles = exists ?
+                    prev.profiles.map(p => (p.id === finalProfile.id ? finalProfile : p)) :
+                    prev.profiles.concat([finalProfile]);
+                if (finalProfile.isDefault) {
+                    profiles = profiles.map(p => ({...p, isDefault: p.id === finalProfile.id}));
+                }
+                if (bus && typeof bus.emit === 'function') {
+                    bus.emit('ai.profiles.changed', profiles);
+                }
+                return {profiles, selectedId: finalProfile.id};
             });
-            return stored;
+            return finalProfile;
         });
     }
 
@@ -218,14 +248,13 @@ class AiSettings extends React.Component {
         const errors = validateProfileDraft(this.state.draft);
         this.setState({errors});
         if (hasErrors(errors)) return;
-        const {draft} = this.state;
-        this.persistKey(draft.id)
-            .then(hasKey => this.saveProfile(draft, hasKey))
+        this.persistKey(this.state.draft.id)
+            .then(hasKey => this.saveProfile(this.state.draft, hasKey))
             .then(() => {
-                if (this.mounted) this.setState({notice: '已保存。API Key 已写入安全存储，不会保存到项目文件。'});
+                if (this.mounted) this.setState({notice: '已保存配置（API Key 已单独安全存储）'});
             })
-            .catch(e => {
-                if (this.mounted) this.setState({notice: `保存失败：${e.message}`});
+            .catch(err => {
+                if (this.mounted) this.setState({notice: `保存失败：${err && err.message ? err.message : String(err)}`});
             });
     }
 
@@ -233,64 +262,60 @@ class AiSettings extends React.Component {
         const errors = validateProfileDraft(this.state.draft);
         this.setState({errors, testResult: null});
         if (hasErrors(errors)) return;
-        const {draft} = this.state;
-        this.setState({testing: true});
-        // 先保存配置与密钥，使 host.ai.test 能按 profileId 找到配置
-        this.persistKey(draft.id)
-            .then(hasKey => this.saveProfile(draft, hasKey))
-            .then(stored => getProbe()(stored))
-            .then(result => {
-                if (this.mounted) this.setState({testing: false, testResult: result});
+        this.setState({testing: true, notice: ''});
+        this.persistKey(this.state.draft.id)
+            .then(hasKey => this.saveProfile(this.state.draft, hasKey))
+            .then(saved => getProbe()(saved))
+            .then(testResult => {
+                if (this.mounted) this.setState({testing: false, testResult});
             })
-            .catch(e => {
+            .catch(err => {
                 if (this.mounted) {
                     this.setState({
                         testing: false,
-                        testResult: {ok: false, latencyMs: 0, errorMessage: e && e.message ? e.message : String(e)}
+                        testResult: {ok: false, errorCode: 'NETWORK', errorMessage: err ? err.message : '测试失败'}
                     });
                 }
             });
     }
 
     handleDelete () {
-        const {selectedId} = this.state;
-        const ai = hostAi();
-        const remover = ai && ai.profiles ? () => ai.profiles.remove({profileId: selectedId}) : () => Promise.resolve();
-        Promise.resolve(remover())
-            .then(() => getSecretStore().deleteKey(selectedId))
+        const id = this.state.selectedId;
+        const remover = injected.profileStore && typeof injected.profileStore.remove === 'function' ?
+            injected.profileStore.remove :
+            removeAiProfile;
+        Promise.resolve(remover(id))
+            .then(() => getSecretStore().deleteKey(id))
             .then(() => {
                 if (!this.mounted) return;
-                const profiles = this.state.profiles.filter(p => p.id !== selectedId);
-                this.setState({profiles, hasKey: false, notice: '已删除配置及其密钥'}, () => {
-                    if (profiles.length) this.selectProfile(profiles[0].id);
-                    else this.handleNew();
-                });
+                const remaining = this.state.profiles.filter(p => p.id !== id);
+                if (bus && typeof bus.emit === 'function') {
+                    bus.emit('ai.profiles.changed', remaining);
+                }
+                if (remaining.length > 0) {
+                    this.setState({profiles: remaining, notice: '已删除配置'}, () => this.selectProfile(remaining[0].id));
+                } else {
+                    const draft = createProfileDraft('ollama');
+                    draft.name = '本地 Ollama';
+                    draft.isDefault = true;
+                    this.setState({
+                        profiles: [toStoredProfile(draft, false)],
+                        selectedId: draft.id,
+                        draft,
+                        keyInput: '',
+                        hasKey: false,
+                        notice: '已删除配置'
+                    });
+                }
             })
-            .catch(e => {
-                if (this.mounted) this.setState({notice: `删除失败：${e.message}`});
+            .catch(err => {
+                if (this.mounted) this.setState({notice: `删除失败：${err && err.message ? err.message : String(err)}`});
             });
     }
 
-    renderField (name, label, props, hint) {
-        const error = this.state.errors[name];
-        return (
-            <div className={styles.field}>
-                <label className={styles.label}>{label}</label>
-                <input
-                    className={classNames(styles.control, {[styles.controlError]: error})}
-                    data-testid={`ai-settings-${name}`}
-                    {...props}
-                />
-                {error ? <div className={styles.error}>{error}</div> : null}
-                {!error && hint ? <div className={styles.hint}>{hint}</div> : null}
-            </div>
-        );
-    }
-
     render () {
-        const {draft, testResult} = this.state;
-        const inf = draft.inference || {};
-        const isOllama = draft.protocol === 'ollama';
+        const {profiles, selectedId, draft, keyInput, showKey, hasKey, errors, testing, testResult} = this.state;
+        const needsKey = draft.protocol !== 'ollama';
         return (
             <div
                 className={styles.root}
@@ -298,134 +323,159 @@ class AiSettings extends React.Component {
                 data-has-vm={this.props.vm ? 'true' : 'false'}
             >
                 <div className={styles.header}>
-                    <span className={styles.title}>{'AI 模型设置'}</span>
-                    {this.state.simulated ? <span className={styles.badge}>{'模拟服务'}</span> : null}
+                    <span>{'AI 模型设置'}</span>
+                    {this.state.simulated ? (
+                        <span
+                            className={styles.badge}
+                            data-testid="ai-settings-sim-badge"
+                        >{'模拟模式'}</span>
+                    ) : null}
                 </div>
                 <div className={styles.body}>
                     <div className={styles.list}>
                         <button
-                            className={classNames(styles.btn, styles.btnBlue)}
+                            className={classNames(styles.btn, styles.btnPrimary)}
                             onClick={this.handleNew}
                             data-testid="ai-settings-new"
-                        >{'＋ 新建配置'}</button>
-                        <div style={{height: '0.5rem'}} />
-                        {this.state.profiles.map(p => (
+                        >{'+ 新建配置'}</button>
+                        {profiles.map(p => (
                             <button
                                 key={p.id}
-                                className={classNames(styles.profile, {
-                                    [styles.profileActive]: p.id === this.state.selectedId
-                                })}
                                 data-id={p.id}
+                                className={classNames(styles.profileItem, p.id === selectedId && styles.profileActive)}
                                 onClick={this.handleSelectProfile}
-                                data-testid={`ai-settings-profile-${p.id}`}
+                                data-testid={`ai-profile-item-${p.id}`}
                             >
-                                <span className={styles.profileName}>
-                                    {p.name}
-                                    {p.isDefault ? <span className={styles.defaultTag}>{'默认'}</span> : null}
-                                </span>
-                                <span className={styles.profileMeta}>
-                                    {getProtocol(p.protocol).label}{' · '}{p.model}
-                                </span>
+                                <span>{p.name || p.model || p.id}</span>
+                                {p.isDefault ? <span className={styles.defaultTag}>{'默认'}</span> : null}
                             </button>
                         ))}
                     </div>
                     <div className={styles.form}>
-                        <div className={styles.protocolRow}>
-                            {PROTOCOLS.map(p => (
-                                <button
-                                    key={p.id}
-                                    className={classNames(styles.protocol, {
-                                        [styles.protocolActive]: draft.protocol === p.id
-                                    })}
-                                    data-id={p.id}
-                                    onClick={this.handleProtocolClick}
-                                    data-testid={`ai-settings-protocol-${p.id}`}
-                                >{p.label}</button>
-                            ))}
-                        </div>
-                        {this.renderField('name', '配置名称', {
-                            value: draft.name,
-                            onChange: e => this.updateDraft({name: e.target.value})
-                        })}
-                        {this.renderField('baseUrl', 'Base URL', {
-                            value: draft.baseUrl,
-                            placeholder: getProtocol(draft.protocol).defaultBaseUrl,
-                            onChange: e => this.updateDraft({baseUrl: e.target.value})
-                        }, isOllama ? '本地 Ollama 默认 http://localhost:11434' : '远程地址必须使用 https://')}
                         <div className={styles.field}>
-                            <label className={styles.label}>{'API Key'}</label>
-                            <div className={styles.keyRow}>
-                                <input
-                                    className={styles.control}
-                                    type={this.state.showKey ? 'text' : 'password'}
-                                    autoComplete="off"
-                                    spellCheck={false}
-                                    value={this.state.keyInput}
-                                    placeholder={this.state.hasKey ? '已保存密钥（输入新值可替换）' :
-                                        (isOllama ? '本地 Ollama 通常无需密钥' : '请输入 API Key')}
-                                    onChange={this.handleKeyInput}
-                                    data-testid="ai-settings-apikey"
-                                />
-                                <button
-                                    className={styles.btn}
-                                    onClick={this.handleToggleKey}
-                                    data-testid="ai-settings-toggle-key"
-                                >{this.state.showKey ? '隐藏' : '显示'}</button>
-                            </div>
-                            <div
-                                className={styles.hint}
-                                data-testid="ai-settings-key-status"
-                            >
-                                {this.state.hasKey ? '密钥状态：已保存' : '密钥状态：未保存'}
-                                {' · 密钥只写入安全存储，不会写入项目文件'}
+                            <label className={styles.label}>{'协议类型'}</label>
+                            <div className={styles.protocols}>
+                                {PROTOCOLS.map(p => (
+                                    <button
+                                        key={p.id}
+                                        data-id={p.id}
+                                        className={classNames(styles.protoBtn,
+                                            draft.protocol === p.id && styles.protoActive)}
+                                        onClick={this.handleProtocolClick}
+                                        data-testid={`ai-proto-${p.id}`}
+                                    >{p.label}</button>
+                                ))}
                             </div>
                         </div>
-                        {this.renderField('model', '模型', {
-                            value: draft.model,
-                            placeholder: getProtocol(draft.protocol).defaultModel,
-                            onChange: e => this.updateDraft({model: e.target.value})
-                        })}
+                        <div className={styles.field}>
+                            <label className={styles.label}>{'配置名称'}</label>
+                            <input
+                                className={styles.input}
+                                value={draft.name}
+                                onChange={this.handleNameChange}
+                                data-testid="ai-settings-name"
+                            />
+                            {errors.name ? <div className={styles.error}>{errors.name}</div> : null}
+                        </div>
+                        <div className={styles.field}>
+                            <label className={styles.label}>{'接口地址（Base URL）'}</label>
+                            <input
+                                className={styles.input}
+                                value={draft.baseUrl}
+                                onChange={this.handleBaseUrlChange}
+                                data-testid="ai-settings-baseurl"
+                            />
+                            {errors.baseUrl ? <div className={styles.error}>{errors.baseUrl}</div> : null}
+                        </div>
+                        <div className={styles.field}>
+                            <label className={styles.label}>{'模型名称'}</label>
+                            <input
+                                className={styles.input}
+                                value={draft.model}
+                                onChange={this.handleModelChange}
+                                data-testid="ai-settings-model"
+                            />
+                            {errors.model ? <div className={styles.error}>{errors.model}</div> : null}
+                        </div>
+                        {needsKey ? (
+                            <div className={styles.field}>
+                                <label className={styles.label}>
+                                    {'API Key'}
+                                    {hasKey ? '（已安全保存，留空则保持不变）' : ''}
+                                </label>
+                                <div className={styles.keyRow}>
+                                    <input
+                                        className={styles.input}
+                                        type={showKey ? 'text' : 'password'}
+                                        placeholder={hasKey ? '••••••••（已配置）' : '输入 API Key'}
+                                        value={keyInput}
+                                        onChange={this.handleKeyInput}
+                                        data-testid="ai-settings-apikey"
+                                    />
+                                    <button
+                                        className={styles.btn}
+                                        onClick={this.handleToggleKey}
+                                        data-testid="ai-settings-toggle-key"
+                                    >{showKey ? '隐藏' : '显示'}</button>
+                                </div>
+                            </div>
+                        ) : null}
                         <div className={styles.row}>
-                            {this.renderField('temperature', '温度（0 ~ 2）', {
-                                type: 'number',
-                                step: '0.1',
-                                min: '0',
-                                max: '2',
-                                value: inf.temperature,
-                                onChange: e => this.updateInference({temperature: e.target.value})
-                            })}
-                            {this.renderField('maxTokens', '最大输出 Token', {
-                                type: 'number',
-                                min: '1',
-                                value: inf.maxTokens,
-                                onChange: e => this.updateInference({maxTokens: e.target.value})
-                            })}
+                            <div className={styles.field}>
+                                <label className={styles.label}>{'温度（Temperature）'}</label>
+                                <input
+                                    className={styles.input}
+                                    type="number"
+                                    step="0.1"
+                                    min="0"
+                                    max="2"
+                                    value={draft.inference.temperature}
+                                    onChange={this.handleTempChange}
+                                    data-testid="ai-settings-temperature"
+                                />
+                                {errors.temperature ? <div className={styles.error}>{errors.temperature}</div> : null}
+                            </div>
+                            <div className={styles.field}>
+                                <label className={styles.label}>{'最大输出 Token'}</label>
+                                <input
+                                    className={styles.input}
+                                    type="number"
+                                    min="1"
+                                    max="128000"
+                                    value={draft.inference.maxTokens}
+                                    onChange={this.handleMaxTokensChange}
+                                    data-testid="ai-settings-max-tokens"
+                                />
+                                {errors.maxTokens ? <div className={styles.error}>{errors.maxTokens}</div> : null}
+                            </div>
                         </div>
-                        <label className={styles.check}>
-                            <input
-                                type="checkbox"
-                                checked={draft.allowInsecureHttp === true}
-                                onChange={this.handleAllowInsecure}
-                                data-testid="ai-settings-allow-insecure"
-                            />
-                            {'允许对非本机地址使用明文 http://（仅限受信任的内网，API Key 可能被明文传输）'}
-                        </label>
-                        <label className={styles.check}>
-                            <input
-                                type="checkbox"
-                                checked={Boolean(draft.isDefault)}
-                                onChange={this.handleDefaultToggle}
-                                data-testid="ai-settings-default"
-                            />
-                            {'设为默认模型'}
-                        </label>
+                        <div className={styles.checks}>
+                            <label className={styles.checkLabel}>
+                                <input
+                                    type="checkbox"
+                                    checked={Boolean(draft.isDefault)}
+                                    onChange={this.handleDefaultToggle}
+                                    data-testid="ai-settings-default"
+                                />
+                                {'设为默认模型'}
+                            </label>
+                            <label className={styles.checkLabel}>
+                                <input
+                                    type="checkbox"
+                                    checked={Boolean(draft.allowInsecureHttp)}
+                                    onChange={this.handleAllowInsecure}
+                                    data-testid="ai-settings-allow-http"
+                                />
+                                {'允许非本机 HTTP（仅内网调试）'}
+                            </label>
+                        </div>
                         <div className={styles.actions}>
                             <button
                                 className={styles.btn}
                                 onClick={this.handleTest}
-                                disabled={this.state.testing}
+                                disabled={testing}
                                 data-testid="ai-settings-test"
-                            >{this.state.testing ? '测试中…' : '测试连接'}</button>
+                            >{testing ? '测试中…' : '测试连接'}</button>
                             <button
                                 className={classNames(styles.btn, styles.btnDanger)}
                                 onClick={this.handleDelete}

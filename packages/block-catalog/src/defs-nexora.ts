@@ -119,7 +119,7 @@ export const NEXORA_DEFS: Array<[CategoryId, Def[]]> = [
       cApi: "nexora_dev_set_servo(periphId, angle)", legacy: "同名", sem: "设置舵机角度，越界截断。" },
     { opcode: "nxdev_setMotor", shape: "command", zh: "将电机 [DEVICE] 的状态设为 [STATE]", en: "set motor [DEVICE] state to [STATE]",
       args: [dev(["motor"]), str("STATE", "on", "1", "0 停止，非 0 运行（沿用示例项目的文本输入）", "bool")],
-      kind: "hardware_op", op: "device.motor_power", cApi: "nexora_dev_set_motor_power(periphId, on)", p1: "hidden",
+      kind: "hardware_op", op: "device.motor_power", cApi: "nexora_dev_set_motor_power(periphId, on)", p1: "toolbox",
       legacy: "对应示例项目旧 peripheral.gpio_write", sem: "启动或停止电机。可调速电机启动时使用上次设定的速度。" },
     { opcode: "nxdev_setMotorSpeed", shape: "command", zh: "将电机 [DEVICE] 以 [SPEED]% [DIR]", en: "run motor [DEVICE] [DIR] at [SPEED]%",
       args: [dev(["motor"]), num("SPEED", "speed", 50, "速度", "0–100 %"), menu("DIR", "direction", "方向", [["forward", "正转"], ["reverse", "反转"]])],

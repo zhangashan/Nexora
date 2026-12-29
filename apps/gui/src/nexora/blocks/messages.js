@@ -28,8 +28,29 @@ const messages = {
         'nexora.blocks.opt.onReleased': 'is released',
         'nexora.blocks.opt.onLongPress': 'is long pressed',
         'nexora.blocks.opt.onValueChanged': 'value changes',
+        'nexora.blocks.opt.onPageEnter': 'entering',
+        'nexora.blocks.opt.onPageExit': 'leaving',
+        'nexora.blocks.opt.backgroundColor': 'background color',
+        'nexora.blocks.opt.textColor': 'text color',
+        'nexora.blocks.opt.VISIBLE.1': 'show',
+        'nexora.blocks.opt.VISIBLE.0': 'hide',
+        'nexora.blocks.opt.ENABLED.1': 'enable',
+        'nexora.blocks.opt.ENABLED.0': 'disable',
         'nexora.blocks.opt.LEVEL.1': 'HIGH',
-        'nexora.blocks.opt.LEVEL.0': 'LOW'
+        'nexora.blocks.opt.LEVEL.0': 'LOW',
+        'nexora.blocks.opt.raw': 'raw',
+        'nexora.blocks.opt.mv': 'mV',
+        'nexora.blocks.opt.rising': 'rising',
+        'nexora.blocks.opt.falling': 'falling',
+        'nexora.blocks.opt.both': 'any',
+        'nexora.blocks.opt.temperature': 'temperature (°C)',
+        'nexora.blocks.opt.humidity': 'humidity (%)',
+        'nexora.blocks.opt.ON.1': 'on',
+        'nexora.blocks.opt.ON.0': 'off',
+        'nexora.blocks.opt.forward': 'forward',
+        'nexora.blocks.opt.reverse': 'reverse',
+        'nexora.blocks.opt.CLOSED.1': 'close',
+        'nexora.blocks.opt.CLOSED.0': 'open'
     }
 };
 

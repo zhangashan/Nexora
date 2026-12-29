@@ -51,7 +51,7 @@
 | `event_broadcast` | events | command | 广播 [BROADCAST_INPUT] | BROADCAST_INPUT: string = message1 → message | `event.emit` | P2 | 已上线 | 投递广播，不等待处理完成。 |
 | `event_broadcastandwait` | events | command | 广播 [BROADCAST_INPUT] 并等待 | BROADCAST_INPUT: string = message1 → message | `event.emit_wait` | P2 | 已上线 | 投递广播并等待所有接收脚本结束。生成支持推迟到 P2。 |
 | `nxevent_whenWidgetEvent` | events | hat | 当 [WIDGET] [EVENT] 时 | WIDGET: widget ← ui.pages[].widgets[] → widgetId<br>EVENT: menu {onClick, onPressed, onReleased, onLongPress, onValueChanged} → eventType | `event.on_widget` | P2 | 已上线 | 用户操作控件产生对应事件时执行脚本；同一脚本未结束时再次触发则忽略。onValueChanged 同时覆盖 onCheckedChanged。 |
-| `nxevent_whenPageEvent` | events | hat | 当 [EVENT] 页面 [PAGE] 时 | PAGE: page ← ui.pages[] → pageId<br>EVENT: menu {onPageEnter, onPageExit} → eventType | `event.on_page` | P2 | 未上线 | 进入或离开指定页面时执行脚本。启动时首页也会产生一次进入事件。 |
+| `nxevent_whenPageEvent` | events | hat | 当 [EVENT] 页面 [PAGE] 时 | PAGE: page ← ui.pages[] → pageId<br>EVENT: menu {onPageEnter, onPageExit} → eventType | `event.on_page` | P2 | 已上线 | 进入或离开指定页面时执行脚本。启动时首页也会产生一次进入事件。 |
 
 ### 屏幕（screen）
 
@@ -59,20 +59,20 @@
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `nxui_setText` | screen | command | 将 [WIDGET] 的文本设为 [TEXT] | WIDGET: widget ← ui.pages[].widgets[][label/button/checkbox/radio/textarea] → widgetId<br>TEXT: string = 你好 → text | `ui.set_text` | P2 | 已上线 | 设置控件文本，数值自动转字符串。若该属性已绑定变量（含只读绑定），则写入同一 varId 的变量，由绑定刷新控件；绑定带 transform 或 format 时预检报错。未绑定时只改控件运行时属性。程序写入不触发「值改变」事件。 |
 | `nxui_getValue` | screen | reporter | [WIDGET] 的值 | WIDGET: widget ← ui.pages[].widgets[] → widgetId | `ui.get_value` | P2 | 已上线 | 读取控件主属性（value / checked / on / text）。主属性已绑定变量时直接读取同一 varId 的变量。 |
-| `nxui_setValue` | screen | command | 将 [WIDGET] 的值设为 [VALUE] | WIDGET: widget ← ui.pages[].widgets[][slider/bar/arc/gauge/spinbox/dropdown/led/switch/checkbox/radio] → widgetId<br>VALUE: number = 0 → value | `ui.set_value` | P2 | 未上线 | 设置控件主属性值，超出控件范围时截断。若该属性已绑定变量（含只读绑定），则写入同一 varId 的变量，由绑定刷新控件；绑定带 transform 或 format 时预检报错。未绑定时只改控件运行时属性。程序写入不触发「值改变」事件。 |
-| `nxui_setColor` | screen | command | 将 [WIDGET] 的 [PART] 设为 [COLOR] | WIDGET: widget ← ui.pages[].widgets[] → widgetId<br>PART: menu {backgroundColor, textColor} → property<br>COLOR: color = #4C97FF → value | `ui.set_style` | P2 | 未上线 | 修改控件样式颜色。 |
-| `nxui_setImage` | screen | command | 将 [WIDGET] 的图片设为 [ASSET] | WIDGET: widget ← ui.pages[].widgets[][image/image_button/icon] → widgetId<br>ASSET: asset ← assets.entries[] → assetId | `ui.set_image` | P2 | 未上线 | 切换图片控件显示的资源。 |
-| `nxui_setVisible` | screen | command | [VISIBLE] [WIDGET] | WIDGET: widget ← ui.pages[].widgets[] → widgetId<br>VISIBLE: menu {1, 0} → visible | `ui.set_visible` | P2 | 未上线 | 显示或隐藏控件。 |
-| `nxui_setEnabled` | screen | command | [ENABLED] [WIDGET] | WIDGET: widget ← ui.pages[].widgets[] → widgetId<br>ENABLED: menu {1, 0} → enabled | `ui.set_enabled` | P2 | 未上线 | 启用或禁用控件交互。 |
-| `nxui_navigate` | screen | command | 切换到页面 [PAGE] | PAGE: page ← ui.pages[] → pageId | `ui.navigate` | P2 | 未上线 | 切换当前页面，依次产生旧页离开和新页进入事件。 |
-| `nxui_isPage` | screen | boolean | 当前页面是 [PAGE]？ | PAGE: page ← ui.pages[] → pageId | `ui.is_page` | P2 | 未上线 | 判断当前显示的页面。用稳定 ID 比较，避免依赖页面名称。 |
-| `nxui_setBacklight` | screen | command | 将屏幕背光设为 [BRIGHTNESS]% | BRIGHTNESS: number = 80 → brightness | `device.backlight` | P2 | 未上线 | 设置背光亮度；背光脚不支持 PWM 时按 0 / 非 0 开关。 |
+| `nxui_setValue` | screen | command | 将 [WIDGET] 的值设为 [VALUE] | WIDGET: widget ← ui.pages[].widgets[][slider/bar/arc/gauge/spinbox/dropdown/led/switch/checkbox/radio] → widgetId<br>VALUE: number = 0 → value | `ui.set_value` | P2 | 已上线 | 设置控件主属性值，超出控件范围时截断。若该属性已绑定变量（含只读绑定），则写入同一 varId 的变量，由绑定刷新控件；绑定带 transform 或 format 时预检报错。未绑定时只改控件运行时属性。程序写入不触发「值改变」事件。 |
+| `nxui_setColor` | screen | command | 将 [WIDGET] 的 [PART] 设为 [COLOR] | WIDGET: widget ← ui.pages[].widgets[] → widgetId<br>PART: menu {backgroundColor, textColor} → property<br>COLOR: color = #4C97FF → value | `ui.set_style` | P2 | 已上线 | 修改控件样式颜色。 |
+| `nxui_setImage` | screen | command | 将 [WIDGET] 的图片设为 [ASSET] | WIDGET: widget ← ui.pages[].widgets[][image/image_button/icon] → widgetId<br>ASSET: asset ← assets.entries[] → assetId | `ui.set_image` | P2 | 已上线 | 切换图片控件显示的资源。 |
+| `nxui_setVisible` | screen | command | [VISIBLE] [WIDGET] | WIDGET: widget ← ui.pages[].widgets[] → widgetId<br>VISIBLE: menu {1, 0} → visible | `ui.set_visible` | P2 | 已上线 | 显示或隐藏控件。 |
+| `nxui_setEnabled` | screen | command | [ENABLED] [WIDGET] | WIDGET: widget ← ui.pages[].widgets[] → widgetId<br>ENABLED: menu {1, 0} → enabled | `ui.set_enabled` | P2 | 已上线 | 启用或禁用控件交互。 |
+| `nxui_navigate` | screen | command | 切换到页面 [PAGE] | PAGE: page ← ui.pages[] → pageId | `ui.navigate` | P2 | 已上线 | 切换当前页面，依次产生旧页离开和新页进入事件。 |
+| `nxui_isPage` | screen | boolean | 当前页面是 [PAGE]？ | PAGE: page ← ui.pages[] → pageId | `ui.is_page` | P2 | 已上线 | 判断当前显示的页面。用稳定 ID 比较，避免依赖页面名称。 |
+| `nxui_setBacklight` | screen | command | 将屏幕背光设为 [BRIGHTNESS]% | BRIGHTNESS: number = 80 → brightness | `device.backlight` | P2 | 已上线 | 设置背光亮度；背光脚不支持 PWM 时按 0 / 非 0 开关。 |
 
 ### 屏幕配置（display）
 
 | opcode | 分类 | 形状 | 文案 | 参数 / 下拉来源 → IR 参数 | IR op | 阶段 | P1 | 语义 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `nxdisp_configureSpi` | display | hat | 屏幕 [MODEL] SCLK [SCLK] MOSI [MOSI] CS [CS] DC [DC] RST [RST] BL [BL] | MODEL: menu {ST7789, ILI9341, ST7796} → driverIc<br>SCLK: number = -1 → sclk<br>MOSI: number = -1 → mosi<br>CS: number = -1 → cs<br>DC: number = -1 → dc<br>RST: number = -1 → rst<br>BL: number = -1 → bl | `config.display_spi` | P2 | 未上线 | 配置积木，不参与运行。与 hardware.display 双向同步，全工程仅一块；生成器以 hardware.display 为准。 |
+| `nxdisp_configureSpi` | display | hat | 屏幕 [MODEL] SCLK [SCLK] MOSI [MOSI] CS [CS] DC [DC] RST [RST] BL [BL] | MODEL: menu {ST7789, ILI9341, ST7796} → driverIc<br>SCLK: number = -1 → sclk<br>MOSI: number = -1 → mosi<br>CS: number = -1 → cs<br>DC: number = -1 → dc<br>RST: number = -1 → rst<br>BL: number = -1 → bl | `config.display_spi` | P2 | 已上线 | 配置积木，不参与运行。与 hardware.display 双向同步，全工程仅一块；生成器以 hardware.display 为准。 |
 
 ### 引脚（pins）
 
@@ -80,37 +80,37 @@
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `nxgpio_digitalWrite` | pins | command | 将引脚 [PIN] 设为 [LEVEL] | PIN: pin ← hardware.pins[][output/input_output] → pinId<br>LEVEL: menu {1, 0} → level | `gpio.write` | P2 | 已上线 | 输出数字电平。菜单只列未被屏幕和总线占用的输出引脚。 |
 | `nxgpio_digitalRead` | pins | boolean | 引脚 [PIN] 为高电平？ | PIN: pin ← hardware.pins[][input/input_output] → pinId | `gpio.read` | P2 | 已上线 | 读取引脚电平，高电平为真。 |
-| `nxgpio_toggle` | pins | command | 翻转引脚 [PIN] | PIN: pin ← hardware.pins[][output/input_output] → pinId | `gpio.toggle` | P2 | 未上线 | 翻转输出引脚的当前电平。 |
-| `nxgpio_analogRead` | pins | reporter | 读取引脚 [PIN] 的模拟值（[UNIT]） | PIN: pin ← hardware.pins[][adc] → pinId<br>UNIT: menu {raw, mv} → unit | `adc.read` | P2 | 未上线 | ADC 单次采样。raw 为 12 位原始值 0–4095，mv 为校准后的毫伏。 |
-| `nxgpio_pwmWrite` | pins | command | 将引脚 [PIN] 的 PWM 占空比设为 [DUTY]% | PIN: pin ← hardware.pins[][pwm] → pinId<br>DUTY: number = 50 → dutyPercent | `pwm.set_duty` | P2 | 未上线 | 设置 PWM 占空比，越界截断。频率与分辨率在硬件配置的 LEDC 定时器级设置，默认 5000 Hz / 10 bit；同一定时器频率不一致由硬件预检报冲突。 |
-| `nxgpio_whenEdge` | pins | hat | 当引脚 [PIN] 出现 [EDGE] 时 | PIN: pin ← hardware.pins[][input/input_output] → pinId<br>EDGE: menu {rising, falling, both} → edge<br>固定 eventType=onGpioEdge | `event.on_gpio_edge` | P2 | 未上线 | 引脚出现指定边沿时执行脚本。中断只投递事件，脚本在任务中运行。 |
+| `nxgpio_toggle` | pins | command | 翻转引脚 [PIN] | PIN: pin ← hardware.pins[][output/input_output] → pinId | `gpio.toggle` | P2 | 已上线 | 翻转输出引脚的当前电平。 |
+| `nxgpio_analogRead` | pins | reporter | 读取引脚 [PIN] 的模拟值（[UNIT]） | PIN: pin ← hardware.pins[][adc] → pinId<br>UNIT: menu {raw, mv} → unit | `adc.read` | P2 | 已上线 | ADC 单次采样。raw 为 12 位原始值 0–4095，mv 为校准后的毫伏。 |
+| `nxgpio_pwmWrite` | pins | command | 将引脚 [PIN] 的 PWM 占空比设为 [DUTY]% | PIN: pin ← hardware.pins[][pwm] → pinId<br>DUTY: number = 50 → dutyPercent | `pwm.set_duty` | P2 | 已上线 | 设置 PWM 占空比，越界截断。频率与分辨率在硬件配置的 LEDC 定时器级设置，默认 5000 Hz / 10 bit；同一定时器频率不一致由硬件预检报冲突。 |
+| `nxgpio_whenEdge` | pins | hat | 当引脚 [PIN] 出现 [EDGE] 时 | PIN: pin ← hardware.pins[][input/input_output] → pinId<br>EDGE: menu {rising, falling, both} → edge<br>固定 eventType=onGpioEdge | `event.on_gpio_edge` | P2 | 已上线 | 引脚出现指定边沿时执行脚本。中断只投递事件，脚本在任务中运行。 |
 
 ### 传感器（sensors）
 
 | opcode | 分类 | 形状 | 文案 | 参数 / 下拉来源 → IR 参数 | IR op | 阶段 | P1 | 语义 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `nxsensor_read` | sensors | reporter | 读取 [SENSOR] 的 [METRIC] | SENSOR: peripheral ← hardware.peripherals[][sensor] → periphId<br>METRIC: menu {temperature, humidity} → metric | `sensor.read` | P2 | 未上线 | 读取传感器测量值。驱动由 peripheral.config.driver 指定，首批为 DHT11/DHT22、DS18B20（仅温度）。读取失败保留上次值并打一次日志。 |
-| `nxsensor_chipTemp` | sensors | reporter | 芯片内部温度(℃) | — | `sensor.chip_temp` | P2 | 未上线 | 读取芯片内置温度传感器，反映芯片温度而非环境温度。 |
+| `nxsensor_read` | sensors | reporter | 读取 [SENSOR] 的 [METRIC] | SENSOR: peripheral ← hardware.peripherals[][sensor] → periphId<br>METRIC: menu {temperature, humidity} → metric | `sensor.read` | P2 | 已上线 | 读取传感器测量值。驱动由 peripheral.config.driver 指定，首批为 DHT11/DHT22、DS18B20（仅温度）。读取失败保留上次值并打一次日志。 |
+| `nxsensor_chipTemp` | sensors | reporter | 芯片内部温度(℃) | — | `sensor.chip_temp` | P2 | 已上线 | 读取芯片内置温度传感器，反映芯片温度而非环境温度。 |
 
 ### 模块控制（devices）
 
 | opcode | 分类 | 形状 | 文案 | 参数 / 下拉来源 → IR 参数 | IR op | 阶段 | P1 | 语义 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `nxdev_setLed` | devices | command | 将 LED [DEVICE] [ON] | DEVICE: peripheral ← hardware.peripherals[][led] → periphId<br>ON: menu {1, 0} → on | `device.led` | P2 | 未上线 | 开关 LED，有效电平取外设配置。 |
-| `nxdev_beep` | devices | command | 蜂鸣器 [DEVICE] 以 [FREQ] Hz 响 [MS] 毫秒 | DEVICE: peripheral ← hardware.peripherals[][buzzer] → periphId<br>FREQ: number = 2000 → freqHz<br>MS: number = 200 → durationMs | `device.buzzer` | P2 | 未上线 | 蜂鸣指定时长，期间当前脚本等待。有源蜂鸣器忽略频率。 |
-| `nxdev_setServo` | devices | command | 将舵机 [DEVICE] 转到 [ANGLE] 度 | DEVICE: peripheral ← hardware.peripherals[][servo] → periphId<br>ANGLE: number = 90 → angle | `device.servo` | P2 | 未上线 | 设置舵机角度，越界截断。 |
-| `nxdev_setMotor` | devices | command | 将电机 [DEVICE] 的状态设为 [STATE] | DEVICE: peripheral ← hardware.peripherals[][motor] → periphId<br>STATE: string = 1 → on | `device.motor_power` | P2 | 已注册(隐藏) | 启动或停止电机。可调速电机启动时使用上次设定的速度。 |
-| `nxdev_setMotorSpeed` | devices | command | 将电机 [DEVICE] 以 [SPEED]% [DIR] | DEVICE: peripheral ← hardware.peripherals[][motor] → periphId<br>SPEED: number = 50 → speed<br>DIR: menu {forward, reverse} → direction | `device.motor` | P2 | 未上线 | 设置电机速度和方向；不支持调速或反转的电机在预检时报错。 |
-| `nxdev_setRelay` | devices | command | 将继电器 [DEVICE] [CLOSED] | DEVICE: peripheral ← hardware.peripherals[][relay] → periphId<br>CLOSED: menu {1, 0} → closed | `device.relay` | P2 | 未上线 | 控制继电器，有效电平取外设配置。relay 外设类型由 hardware-config 补充。 |
+| `nxdev_setLed` | devices | command | 将 LED [DEVICE] [ON] | DEVICE: peripheral ← hardware.peripherals[][led] → periphId<br>ON: menu {1, 0} → on | `device.led` | P2 | 已上线 | 开关 LED，有效电平取外设配置。 |
+| `nxdev_beep` | devices | command | 蜂鸣器 [DEVICE] 以 [FREQ] Hz 响 [MS] 毫秒 | DEVICE: peripheral ← hardware.peripherals[][buzzer] → periphId<br>FREQ: number = 2000 → freqHz<br>MS: number = 200 → durationMs | `device.buzzer` | P2 | 已上线 | 蜂鸣指定时长，期间当前脚本等待。有源蜂鸣器忽略频率。 |
+| `nxdev_setServo` | devices | command | 将舵机 [DEVICE] 转到 [ANGLE] 度 | DEVICE: peripheral ← hardware.peripherals[][servo] → periphId<br>ANGLE: number = 90 → angle | `device.servo` | P2 | 已上线 | 设置舵机角度，越界截断。 |
+| `nxdev_setMotor` | devices | command | 将电机 [DEVICE] 的状态设为 [STATE] | DEVICE: peripheral ← hardware.peripherals[][motor] → periphId<br>STATE: string = 1 → on | `device.motor_power` | P2 | 已上线 | 启动或停止电机。可调速电机启动时使用上次设定的速度。 |
+| `nxdev_setMotorSpeed` | devices | command | 将电机 [DEVICE] 以 [SPEED]% [DIR] | DEVICE: peripheral ← hardware.peripherals[][motor] → periphId<br>SPEED: number = 50 → speed<br>DIR: menu {forward, reverse} → direction | `device.motor` | P2 | 已上线 | 设置电机速度和方向；不支持调速或反转的电机在预检时报错。 |
+| `nxdev_setRelay` | devices | command | 将继电器 [DEVICE] [CLOSED] | DEVICE: peripheral ← hardware.peripherals[][relay] → periphId<br>CLOSED: menu {1, 0} → closed | `device.relay` | P2 | 已上线 | 控制继电器，有效电平取外设配置。relay 外设类型由 hardware-config 补充。 |
 
 ### 定时（timer）
 
 | opcode | 分类 | 形状 | 文案 | 参数 / 下拉来源 → IR 参数 | IR op | 阶段 | P1 | 语义 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `nxtimer_every` | timer | hat | 每隔 [MS] 毫秒 | MS: number = 1000 → intervalMs<br>固定 eventType=onTimer | `event.on_timer` | P2 | 未上线 | 周期执行脚本。上一次未结束则跳过本次。 |
-| `nxtimer_once` | timer | hat | 启动 [MS] 毫秒后执行一次 | MS: number = 1000 → delayMs | `event.after_boot` | P2 | 未上线 | 设备启动后延时执行一次。 |
-| `nxtimer_millis` | timer | reporter | 运行时长(毫秒) | — | `timer.millis` | P2 | 未上线 | 自启动或上次重置以来的毫秒数。 |
-| `nxtimer_reset` | timer | command | 重置计时器 | — | `timer.reset` | P2 | 未上线 | 将运行时长读数归零，不影响周期事件。 |
+| `nxtimer_every` | timer | hat | 每隔 [MS] 毫秒 | MS: number = 1000 → intervalMs<br>固定 eventType=onTimer | `event.on_timer` | P2 | 已上线 | 周期执行脚本。上一次未结束则跳过本次。 |
+| `nxtimer_once` | timer | hat | 启动 [MS] 毫秒后执行一次 | MS: number = 1000 → delayMs | `event.after_boot` | P2 | 已上线 | 设备启动后延时执行一次。 |
+| `nxtimer_millis` | timer | reporter | 运行时长(毫秒) | — | `timer.millis` | P2 | 已上线 | 自启动或上次重置以来的毫秒数。 |
+| `nxtimer_reset` | timer | command | 重置计时器 | — | `timer.reset` | P2 | 已上线 | 将运行时长读数归零，不影响周期事件。 |
 
 ### 串口（serial）
 
@@ -118,25 +118,25 @@
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `nxserial_print` | serial | command | 串口打印 [TEXT] | TEXT: string = Hello Nexora → text | `log.print` | P2 | 已上线 | 向 stdout 输出一行（与调试代理帧通道分开，自动补 CRLF）。模拟时输出到串口面板。 |
 | `nxserial_printVariable` | serial | command | 串口打印变量 [VARIABLE] | VARIABLE: variable ← logic.variables[] → varId | `log.print_var` | P2 | 已上线 | 以「变量名=值」格式向 stdout 输出一行（自动补 CRLF）。 |
-| `nxserial_send` | serial | command | 向串口 [BUS] 发送 [TEXT] | BUS: bus ← hardware.buses[][UART] → busId<br>TEXT: string = OK → payload | `uart.send` | P2 | 未上线 | 向指定 UART 发送一行文本（追加 \r\n）。 |
-| `nxserial_whenLine` | serial | hat | 当串口 [BUS] 收到一行时 | BUS: bus ← hardware.buses[][UART] → busId<br>固定 eventType=onUartReceive | `event.on_uart_line` | P2 | 未上线 | 指定 UART 收到以换行结尾的一行时执行脚本。接收行上限 128 字节，超出截断。 |
-| `nxserial_received` | serial | reporter | 串口收到的内容 | — | `uart.received_line` | P2 | 未上线 | 触发当前脚本的那一行内容（不含换行）；在其他脚本中为空串。 |
+| `nxserial_send` | serial | command | 向串口 [BUS] 发送 [TEXT] | BUS: bus ← hardware.buses[][UART] → busId<br>TEXT: string = OK → payload | `uart.send` | P2 | 已上线 | 向指定 UART 发送一行文本（追加 \r\n）。 |
+| `nxserial_whenLine` | serial | hat | 当串口 [BUS] 收到一行时 | BUS: bus ← hardware.buses[][UART] → busId<br>固定 eventType=onUartReceive | `event.on_uart_line` | P2 | 已上线 | 指定 UART 收到以换行结尾的一行时执行脚本。接收行上限 128 字节，超出截断。 |
+| `nxserial_received` | serial | reporter | 串口收到的内容 | — | `uart.received_line` | P2 | 已上线 | 触发当前脚本的那一行内容（不含换行）；在其他脚本中为空串。 |
 
 ### 总线（bus）
 
 | opcode | 分类 | 形状 | 文案 | 参数 / 下拉来源 → IR 参数 | IR op | 阶段 | P1 | 语义 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `nxbus_i2cWrite` | bus | command | I2C [BUS] 地址 [ADDR] 寄存器 [REG] 写入 [VALUE] | BUS: bus ← hardware.buses[][I2C] → busId<br>ADDR: number = 60 → address<br>REG: number = 0 → reg<br>VALUE: number = 0 → value | `i2c.write_reg` | P3 | 未上线 | 向 I2C 设备寄存器写一个字节。 |
-| `nxbus_i2cRead` | bus | reporter | I2C [BUS] 地址 [ADDR] 寄存器 [REG] 的值 | BUS: bus ← hardware.buses[][I2C] → busId<br>ADDR: number = 60 → address<br>REG: number = 0 → reg | `i2c.read_reg` | P3 | 未上线 | 从 I2C 设备寄存器读一个字节，失败返回 -1。 |
-| `nxbus_spiTransfer` | bus | reporter | SPI [BUS] 片选 [PIN] 传输 [VALUE] | BUS: bus ← hardware.buses[][SPI] → busId<br>PIN: pin ← hardware.pins[][output/input_output] → pinId<br>VALUE: number = 0 → value | `spi.transfer_byte` | P3 | 未上线 | 全双工传输一个字节并返回收到的字节。 |
+| `nxbus_i2cWrite` | bus | command | I2C [BUS] 地址 [ADDR] 寄存器 [REG] 写入 [VALUE] | BUS: bus ← hardware.buses[][I2C] → busId<br>ADDR: number = 60 → address<br>REG: number = 0 → reg<br>VALUE: number = 0 → value | `i2c.write_reg` | P3 | 已上线 | 向 I2C 设备寄存器写一个字节。 |
+| `nxbus_i2cRead` | bus | reporter | I2C [BUS] 地址 [ADDR] 寄存器 [REG] 的值 | BUS: bus ← hardware.buses[][I2C] → busId<br>ADDR: number = 60 → address<br>REG: number = 0 → reg | `i2c.read_reg` | P3 | 已上线 | 从 I2C 设备寄存器读一个字节，失败返回 -1。 |
+| `nxbus_spiTransfer` | bus | reporter | SPI [BUS] 片选 [PIN] 传输 [VALUE] | BUS: bus ← hardware.buses[][SPI] → busId<br>PIN: pin ← hardware.pins[][output/input_output] → pinId<br>VALUE: number = 0 → value | `spi.transfer_byte` | P3 | 已上线 | 全双工传输一个字节并返回收到的字节。 |
 
 ### 网络（network）
 
 | opcode | 分类 | 形状 | 文案 | 参数 / 下拉来源 → IR 参数 | IR op | 阶段 | P1 | 语义 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `nxnet_wifiConnect` | network | command | 连接 Wi-Fi [SSID]（凭据 [CRED]） | SSID: string → ssid<br>CRED: string → credentialRef | `net.wifi_connect` | P4 | 未上线 | 连接 Wi-Fi。积木中不保存明文密码。 |
-| `nxnet_isConnected` | network | boolean | Wi-Fi 已连接？ | — | `net.wifi_connected` | P4 | 未上线 | Wi-Fi 是否已连接并取得 IP。 |
-| `nxnet_mqttPublish` | network | command | MQTT 向 [TOPIC] 发布 [PAYLOAD] | TOPIC: string = nexora/data → topic<br>PAYLOAD: string → payload<br>固定 qos=0 | `net.mqtt_publish` | P4 | 未上线 | 发布 MQTT 消息。其余网络积木在 P4 补全。 |
+| `nxnet_wifiConnect` | network | command | 连接 Wi-Fi [SSID]（凭据 [CRED]） | SSID: string → ssid<br>CRED: string → credentialRef | `net.wifi_connect` | P4 | 已上线 | 连接 Wi-Fi。积木中不保存明文密码。 |
+| `nxnet_isConnected` | network | boolean | Wi-Fi 已连接？ | — | `net.wifi_connected` | P4 | 已上线 | Wi-Fi 是否已连接并取得 IP。 |
+| `nxnet_mqttPublish` | network | command | MQTT 向 [TOPIC] 发布 [PAYLOAD] | TOPIC: string = nexora/data → topic<br>PAYLOAD: string → payload<br>固定 qos=0 | `net.mqtt_publish` | P4 | 已上线 | 发布 MQTT 消息。其余网络积木在 P4 补全。 |
 
 ### 控制（control）
 
@@ -150,7 +150,7 @@
 | `control_wait_until` | control | command | 等待 [CONDITION] | CONDITION: boolean → condition | `ctrl.wait_until` | P2 | 已上线 | 轮询等待直到条件成立，轮询间隔 10 ms。 |
 | `control_repeat_until` | control | loop | 重复执行直到 [CONDITION] | CONDITION: boolean → condition<br>SUBSTACK → body | `ctrl.repeat_until` | P2 | 已上线 | 条件不成立时重复执行。 |
 | `control_stop` | control | command | 停止 [STOP_OPTION] | STOP_OPTION: menu {all, this script} → scope | `ctrl.stop` | P2 | 已上线 | 停止本脚本或全部脚本。 |
-| `nxctrl_break` | control | command | 跳出循环 | — | `ctrl.break` | P2 | 未上线 | 跳出最内层循环；不在循环内时预检报错。 |
+| `nxctrl_break` | control | command | 跳出循环 | — | `ctrl.break` | P2 | 已上线 | 跳出最内层循环；不在循环内时预检报错。 |
 
 ### 运算（operators）
 
@@ -189,9 +189,9 @@
 | `procedures_call` | functions | command | 调用函数 | — | `fn.call` | P2 | 已上线 | 调用自制函数。 |
 | `argument_reporter_string_number` | functions | reporter | [VALUE] | VALUE: string = x → name | `fn.arg` | P2 | 已上线 | 读取函数形参。 |
 | `argument_reporter_boolean` | functions | boolean | [VALUE] | VALUE: string = x → name | `fn.arg` | P2 | 已上线 | 读取布尔形参。 |
-| `nxfunc_return` | functions | command | 返回 [VALUE] | VALUE: string = 0 → value | `fn.return` | P3 | 未上线 | 从带返回值的函数返回。 |
-| `nxfunc_callC` | functions | command | 调用 C 函数 [NAME] | NAME: string = user_fn → name | `fn.call_c` | P3 | 未上线 | 调用 user/ 下导出的无参 C 函数。 |
-| `nxfunc_rawC` | functions | command | 自定义 C 代码 [CODE] | CODE: string → rawCode | `raw_c` | P3 | 未上线 | 保存无法转成积木的 C 语句，原文不丢失。 |
+| `nxfunc_return` | functions | command | 返回 [VALUE] | VALUE: string = 0 → value | `fn.return` | P3 | 已上线 | 从带返回值的函数返回。 |
+| `nxfunc_callC` | functions | command | 调用 C 函数 [NAME] | NAME: string = user_fn → name | `fn.call_c` | P3 | 已上线 | 调用 user/ 下导出的无参 C 函数。 |
+| `nxfunc_rawC` | functions | command | 自定义 C 代码 [CODE] | CODE: string → rawCode | `raw_c` | P3 | 已上线 | 保存无法转成积木的 C 语句，原文不丢失。 |
 
 ## 4. IR 操作表
 
@@ -297,7 +297,7 @@
 | `event.on_page_enter` | `event.on_page` |
 | `event.on_page_exit` | `event.on_page` |
 
-P3 首批生成范围：`event.on_boot`、`event.on_message`、`event.emit`、`event.emit_wait`、`event.on_widget`、`ui.set_text`、`ui.get_value`、`gpio.write`、`gpio.read`、`device.motor_power`、`log.print`、`log.print_var`、`ctrl.delay_ms`、`ctrl.repeat`、`ctrl.forever`、`ctrl.if`、`ctrl.wait_until`、`ctrl.repeat_until`、`ctrl.stop`、`expr.add`、`expr.sub`、`expr.mul`、`expr.div`、`expr.mod`、`expr.random`、`expr.gt`、`expr.lt`、`expr.eq`、`expr.and`、`expr.or`、`expr.not`、`expr.concat`、`expr.length`、`expr.round`、`expr.math`、`var.get`、`var.set`、`var.change`、`fn.define`、`fn.call`、`fn.arg`。
+P3 首批生成范围：`event.on_boot`、`event.on_message`、`event.emit`、`event.emit_wait`、`event.on_widget`、`event.on_page`、`ui.set_text`、`ui.get_value`、`ui.set_value`、`ui.set_style`、`ui.set_image`、`ui.set_visible`、`ui.set_enabled`、`ui.navigate`、`ui.is_page`、`device.backlight`、`config.display_spi`、`gpio.write`、`gpio.read`、`gpio.toggle`、`adc.read`、`pwm.set_duty`、`event.on_gpio_edge`、`sensor.read`、`sensor.chip_temp`、`device.led`、`device.buzzer`、`device.servo`、`device.motor_power`、`device.motor`、`device.relay`、`event.on_timer`、`event.after_boot`、`timer.millis`、`timer.reset`、`log.print`、`log.print_var`、`uart.send`、`event.on_uart_line`、`uart.received_line`、`i2c.write_reg`、`i2c.read_reg`、`spi.transfer_byte`、`net.wifi_connect`、`net.wifi_connected`、`net.mqtt_publish`、`ctrl.delay_ms`、`ctrl.repeat`、`ctrl.forever`、`ctrl.if`、`ctrl.wait_until`、`ctrl.repeat_until`、`ctrl.stop`、`ctrl.break`、`expr.add`、`expr.sub`、`expr.mul`、`expr.div`、`expr.mod`、`expr.random`、`expr.gt`、`expr.lt`、`expr.eq`、`expr.and`、`expr.or`、`expr.not`、`expr.concat`、`expr.length`、`expr.round`、`expr.math`、`var.get`、`var.set`、`var.change`、`fn.define`、`fn.call`、`fn.arg`、`fn.return`、`fn.call_c`、`raw_c`。
 
 ## 5. 与代码生成与构建烧录工程师的确认结果
 
