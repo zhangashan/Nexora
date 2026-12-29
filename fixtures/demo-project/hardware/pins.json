@@ -1,0 +1,66 @@
+[
+  {
+    "id": "pin_spi2_sclk",
+    "gpio": 12,
+    "label": "LCD_SCLK",
+    "mode": "spi",
+    "pull": "none",
+    "ownerId": "bus_spi2_display",
+    "ownerKind": "bus"
+  },
+  {
+    "id": "pin_spi2_mosi",
+    "gpio": 11,
+    "label": "LCD_MOSI",
+    "mode": "spi",
+    "pull": "none",
+    "ownerId": "bus_spi2_display",
+    "ownerKind": "bus"
+  },
+  {
+    "id": "pin_disp_cs",
+    "gpio": 10,
+    "label": "LCD_CS",
+    "mode": "output",
+    "pull": "none",
+    "ownerId": "disp_st7789_240x320_spi_2in",
+    "ownerKind": "display"
+  },
+  {
+    "id": "pin_disp_dc",
+    "gpio": 9,
+    "label": "LCD_DC",
+    "mode": "output",
+    "pull": "none",
+    "ownerId": "disp_st7789_240x320_spi_2in",
+    "ownerKind": "display"
+  },
+  {
+    "id": "pin_disp_rst",
+    "gpio": 14,
+    "label": "LCD_RST",
+    "mode": "output",
+    "pull": "none",
+    "ownerId": "disp_st7789_240x320_spi_2in",
+    "ownerKind": "display"
+  },
+  {
+    "id": "pin_disp_bl",
+    "gpio": 21,
+    "label": "LCD_BL",
+    "mode": "output",
+    "pull": "none",
+    "ownerId": "disp_st7789_240x320_spi_2in",
+    "ownerKind": "display"
+  },
+  {
+    "id": "pin_motor_ctrl",
+    "gpio": 5,
+    "label": "MOTOR_CTRL",
+    "mode": "output",
+    "pull": "down",
+    "ownerId": "periph_motor_ctrl",
+    "ownerKind": "peripheral",
+    "notes": "电机启停控制高电平有效"
+  }
+]

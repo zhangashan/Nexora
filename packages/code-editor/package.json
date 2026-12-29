@@ -10,9 +10,7 @@
     ".": {
       "types": "./src/index.ts",
       "default": "./src/index.ts"
-    },
-    "./components/CodeEditorWorkspace.vue": "./src/components/CodeEditorWorkspace.vue",
-    "./components/ConflictMergeDialog.vue": "./src/components/ConflictMergeDialog.vue"
+    }
   },
   "scripts": {
     "typecheck": "tsc --noEmit"

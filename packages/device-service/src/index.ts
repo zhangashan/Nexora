@@ -10,3 +10,4 @@ export * from "./transport.js";
 export * from "./identifier.js";
 export * from "./deviceManager.js";
 export * from "./serialMonitor.js";
+export * from "./serialLock.js";

@@ -1,0 +1,28 @@
+{
+  "profileId": "disp_st7789_240x320_spi_2in",
+  "vendor": "Generic",
+  "model": "2.0 inch TFT ST7789 SPI",
+  "sizeInch": 2,
+  "width": 240,
+  "height": 320,
+  "driverIc": "ST7789",
+  "interface": "SPI",
+  "rotation": 0,
+  "colorFormat": "RGB565",
+  "colorOrder": "RGB",
+  "invertColors": true,
+  "spi": {
+    "busId": "bus_spi2_display",
+    "freqHz": 40000000,
+    "pins": {
+      "sclk": "pin_spi2_sclk",
+      "mosi": "pin_spi2_mosi",
+      "cs": "pin_disp_cs",
+      "dc": "pin_disp_dc",
+      "rst": "pin_disp_rst",
+      "bl": "pin_disp_bl"
+    }
+  },
+  "bufferLines": 40,
+  "doubleBuffer": true
+}

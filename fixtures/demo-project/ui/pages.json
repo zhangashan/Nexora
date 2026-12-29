@@ -1,0 +1,9 @@
+[
+  {
+    "id": "page_main",
+    "name": "主页面",
+    "order": 0,
+    "isEntryPage": true,
+    "file": "pages/page_main.json"
+  }
+]

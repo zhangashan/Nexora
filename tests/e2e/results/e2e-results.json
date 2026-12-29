@@ -1,0 +1,230 @@
+{
+  "config": {
+    "argv": [
+      "/workspace/nexora-scratch/.tools/node-v20.20.2-linux-x64/bin/node",
+      "/workspace/nexora-scratch/repo/tests/e2e/node_modules/.bin/playwright",
+      "test",
+      "-c",
+      "playwright.config.cts"
+    ],
+    "configFile": "/workspace/nexora-scratch/repo/tests/e2e/playwright.config.cts",
+    "rootDir": "/workspace/nexora-scratch/repo/tests/e2e/specs",
+    "failOnFlakyTests": false,
+    "forbidOnly": false,
+    "fullyParallel": false,
+    "globalSetup": null,
+    "globalTeardown": null,
+    "globalTimeout": 0,
+    "grep": {},
+    "grepInvert": null,
+    "maxFailures": 0,
+    "metadata": {},
+    "preserveOutput": "always",
+    "projects": [
+      {
+        "outputDir": "/workspace/nexora-scratch/repo/tests/e2e/test-results",
+        "repeatEach": 1,
+        "retries": 0,
+        "metadata": {},
+        "id": "1440x900",
+        "name": "1440x900",
+        "testDir": "/workspace/nexora-scratch/repo/tests/e2e/specs",
+        "testIgnore": [],
+        "testMatch": [
+          "**/*.@(spec|test).?(c|m)[jt]s?(x)"
+        ],
+        "timeout": 90000
+      },
+      {
+        "outputDir": "/workspace/nexora-scratch/repo/tests/e2e/test-results",
+        "repeatEach": 1,
+        "retries": 0,
+        "metadata": {},
+        "id": "1280x720",
+        "name": "1280x720",
+        "testDir": "/workspace/nexora-scratch/repo/tests/e2e/specs",
+        "testIgnore": [],
+        "testMatch": [
+          "**/*.@(spec|test).?(c|m)[jt]s?(x)"
+        ],
+        "timeout": 90000
+      }
+    ],
+    "filteredProjects": [
+      {
+        "grep": {},
+        "grepInvert": null,
+        "outputDir": "/workspace/nexora-scratch/repo/tests/e2e/test-results",
+        "repeatEach": 1,
+        "retries": 0,
+        "metadata": {},
+        "name": "1440x900",
+        "testDir": "/workspace/nexora-scratch/repo/tests/e2e/specs",
+        "snapshotDir": "/workspace/nexora-scratch/repo/tests/e2e/specs",
+        "testIgnore": [],
+        "testMatch": "**/*.@(spec|test).?(c|m)[jt]s?(x)",
+        "timeout": 90000,
+        "use": {
+          "baseURL": "http://localhost:8602",
+          "headless": true,
+          "locale": "zh-CN",
+          "browserName": "chromium",
+          "launchOptions": {
+            "executablePath": "/usr/bin/google-chrome",
+            "args": [
+              "--no-sandbox",
+              "--use-gl=swiftshader",
+              "--enable-unsafe-swiftshader"
+            ]
+          },
+          "screenshot": "off",
+          "trace": "retain-on-failure",
+          "acceptDownloads": true,
+          "viewport": {
+            "width": 1440,
+            "height": 900
+          }
+        },
+        "dependencies": [],
+        "ignoreSnapshots": false,
+        "webServer": [],
+        "__projectId": "1440x900"
+      },
+      {
+        "grep": {},
+        "grepInvert": null,
+        "outputDir": "/workspace/nexora-scratch/repo/tests/e2e/test-results",
+        "repeatEach": 1,
+        "retries": 0,
+        "metadata": {},
+        "name": "1280x720",
+        "testDir": "/workspace/nexora-scratch/repo/tests/e2e/specs",
+        "snapshotDir": "/workspace/nexora-scratch/repo/tests/e2e/specs",
+        "testIgnore": [],
+        "testMatch": "**/*.@(spec|test).?(c|m)[jt]s?(x)",
+        "timeout": 90000,
+        "use": {
+          "baseURL": "http://localhost:8602",
+          "headless": true,
+          "locale": "zh-CN",
+          "browserName": "chromium",
+          "launchOptions": {
+            "executablePath": "/usr/bin/google-chrome",
+            "args": [
+              "--no-sandbox",
+              "--use-gl=swiftshader",
+              "--enable-unsafe-swiftshader"
+            ]
+          },
+          "screenshot": "off",
+          "trace": "retain-on-failure",
+          "acceptDownloads": true,
+          "viewport": {
+            "width": 1280,
+            "height": 720
+          }
+        },
+        "dependencies": [],
+        "ignoreSnapshots": false,
+        "webServer": [],
+        "__projectId": "1280x720"
+      }
+    ],
+    "quiet": false,
+    "reporter": [
+      [
+        "list",
+        null
+      ],
+      [
+        "json",
+        {
+          "outputFile": "./results/e2e-results.json"
+        }
+      ],
+      [
+        "html",
+        {
+          "outputFolder": "./playwright-report",
+          "open": "never"
+        }
+      ]
+    ],
+    "reportSlowTests": {
+      "max": 5,
+      "threshold": 300000
+    },
+    "shard": null,
+    "tags": [],
+    "updateSnapshots": "default",
+    "updateSourceMethod": "patch",
+    "version": "1.66.1",
+    "workers": 1,
+    "webServer": null
+  },
+  "suites": [],
+  "errors": [
+    {
+      "message": "ReferenceError: exports is not defined in ES module scope",
+      "stack": "ReferenceError: exports is not defined in ES module scope\n    at /workspace/nexora-scratch/repo/tests/e2e/helpers/nexora.ts:3:23\n    at Object.<anonymous> (/workspace/nexora-scratch/repo/tests/e2e/specs/00-smoke.spec.ts:3:1)",
+      "location": {
+        "file": "/workspace/nexora-scratch/repo/tests/e2e/helpers/nexora.ts",
+        "column": 23,
+        "line": 3
+      },
+      "snippet": "   at ../helpers/nexora.ts:3\n\n  1 | // E2E 公共辅助：打开应用、按 data-testid 定位、固定目录截图、外部请求记录\n  2 | // 负责人：Nexora-测试与集成验收工程师\n> 3 | import {test as base, expect, type Page, type TestInfo} from '@playwright/test';\n    |                       ^\n  4 | import fs from 'node:fs';\n  5 | import path from 'node:path';\n  6 | import {fileURLToPath} from 'node:url';"
+    },
+    {
+      "message": "ReferenceError: exports is not defined in ES module scope",
+      "stack": "ReferenceError: exports is not defined in ES module scope\n    at /workspace/nexora-scratch/repo/tests/e2e/helpers/nexora.ts:3:23\n    at Object.<anonymous> (/workspace/nexora-scratch/repo/tests/e2e/specs/00-smoke.spec.ts:3:1)",
+      "location": {
+        "file": "/workspace/nexora-scratch/repo/tests/e2e/helpers/nexora.ts",
+        "column": 23,
+        "line": 3
+      },
+      "snippet": "   at ../helpers/nexora.ts:3\n\n  1 | // E2E 公共辅助：打开应用、按 data-testid 定位、固定目录截图、外部请求记录\n  2 | // 负责人：Nexora-测试与集成验收工程师\n> 3 | import {test as base, expect, type Page, type TestInfo} from '@playwright/test';\n    |                       ^\n  4 | import fs from 'node:fs';\n  5 | import path from 'node:path';\n  6 | import {fileURLToPath} from 'node:url';"
+    },
+    {
+      "message": "ReferenceError: exports is not defined in ES module scope",
+      "stack": "ReferenceError: exports is not defined in ES module scope\n    at /workspace/nexora-scratch/repo/tests/e2e/helpers/nexora.ts:3:23\n    at Object.<anonymous> (/workspace/nexora-scratch/repo/tests/e2e/specs/00-smoke.spec.ts:3:1)",
+      "location": {
+        "file": "/workspace/nexora-scratch/repo/tests/e2e/helpers/nexora.ts",
+        "column": 23,
+        "line": 3
+      },
+      "snippet": "   at ../helpers/nexora.ts:3\n\n  1 | // E2E 公共辅助：打开应用、按 data-testid 定位、固定目录截图、外部请求记录\n  2 | // 负责人：Nexora-测试与集成验收工程师\n> 3 | import {test as base, expect, type Page, type TestInfo} from '@playwright/test';\n    |                       ^\n  4 | import fs from 'node:fs';\n  5 | import path from 'node:path';\n  6 | import {fileURLToPath} from 'node:url';"
+    },
+    {
+      "message": "ReferenceError: exports is not defined in ES module scope",
+      "stack": "ReferenceError: exports is not defined in ES module scope\n    at /workspace/nexora-scratch/repo/tests/e2e/helpers/nexora.ts:3:23\n    at Object.<anonymous> (/workspace/nexora-scratch/repo/tests/e2e/specs/00-smoke.spec.ts:3:1)",
+      "location": {
+        "file": "/workspace/nexora-scratch/repo/tests/e2e/helpers/nexora.ts",
+        "column": 23,
+        "line": 3
+      },
+      "snippet": "   at ../helpers/nexora.ts:3\n\n  1 | // E2E 公共辅助：打开应用、按 data-testid 定位、固定目录截图、外部请求记录\n  2 | // 负责人：Nexora-测试与集成验收工程师\n> 3 | import {test as base, expect, type Page, type TestInfo} from '@playwright/test';\n    |                       ^\n  4 | import fs from 'node:fs';\n  5 | import path from 'node:path';\n  6 | import {fileURLToPath} from 'node:url';"
+    },
+    {
+      "message": "ReferenceError: exports is not defined in ES module scope",
+      "stack": "ReferenceError: exports is not defined in ES module scope\n    at /workspace/nexora-scratch/repo/tests/e2e/helpers/nexora.ts:3:23\n    at Object.<anonymous> (/workspace/nexora-scratch/repo/tests/e2e/specs/00-smoke.spec.ts:3:1)",
+      "location": {
+        "file": "/workspace/nexora-scratch/repo/tests/e2e/helpers/nexora.ts",
+        "column": 23,
+        "line": 3
+      },
+      "snippet": "   at ../helpers/nexora.ts:3\n\n  1 | // E2E 公共辅助：打开应用、按 data-testid 定位、固定目录截图、外部请求记录\n  2 | // 负责人：Nexora-测试与集成验收工程师\n> 3 | import {test as base, expect, type Page, type TestInfo} from '@playwright/test';\n    |                       ^\n  4 | import fs from 'node:fs';\n  5 | import path from 'node:path';\n  6 | import {fileURLToPath} from 'node:url';"
+    },
+    {
+      "message": "Error: No tests found",
+      "stack": "Error: No tests found"
+    }
+  ],
+  "stats": {
+    "startTime": "2026-12-29T11:54:46.414Z",
+    "duration": 34.49400000000003,
+    "expected": 0,
+    "skipped": 0,
+    "unexpected": 0,
+    "flaky": 0
+  }
+}

@@ -1,0 +1,52 @@
+@import "../../css/colors.css";
+
+.device-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    height: 1.75rem;
+    padding: 0 0.625rem;
+    border-radius: 1rem;
+    background-color: $ui-white;
+    border: 1px solid $ui-black-transparent;
+    color: $text-primary;
+    font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+    font-size: 0.75rem;
+    font-weight: 500;
+    white-space: nowrap;
+    user-select: none;
+    cursor: pointer;
+}
+
+.dot {
+    width: 0.625rem;
+    height: 0.625rem;
+    border-radius: 50%;
+    border: 1px solid $ui-black-transparent;
+    background-color: $ui-tertiary;
+}
+
+.status-connected .dot {
+    background-color: $ui-green-2;
+}
+
+.status-connecting .dot,
+.status-reconnecting .dot {
+    background-color: $control-primary;
+}
+
+.status-error .dot {
+    background-color: $red-primary;
+}
+
+.port {
+    opacity: 0.9;
+}
+
+.sim {
+    padding: 0 0.35rem;
+    border-radius: 0.5rem;
+    background-color: $control-primary;
+    font-size: 0.625rem;
+    line-height: 1rem;
+}

@@ -32,7 +32,7 @@ export function parseIdfSizeOutput(
   }
 ): FirmwareSizeReport {
   const flashTotalBytes = (options.flashSizeMB ?? 16) * 1024 * 1024;
-  const ramTotalBytes = ESP32_S3_INTERNAL_RAM_BYTES;
+  let ramTotalBytes = ESP32_S3_INTERNAL_RAM_BYTES;
 
   const trimmed = rawOutput.trim();
   if (trimmed.startsWith("{")) {
@@ -69,11 +69,22 @@ export function parseIdfSizeOutput(
   const dramTotalMatch = /Used static DRAM:\s*(\d+)\s*bytes/i.exec(rawOutput);
 
   const flashUsedBytes = totalImgMatch ? Number.parseInt(totalImgMatch[1], 10) : 0;
-  const dramUsedBytes = dramTotalMatch
+  // ESP-IDF 5.x 的 esp-idf-size 以表格输出：│ DIRAM │ 145323 │ 42.52 │ 196437 │ 341760 │
+  const table = new Map<string, { used: number; total: number }>();
+  for (const line of rawOutput.replace(/\u001b\[[0-9;]*m/g, "").split(/\r?\n/)) {
+    const cells = line.split(/[│|]/).map((c) => c.trim());
+    if (cells.length >= 7 && /^[A-Z][A-Z ]+$/.test(cells[1]) && /^\d+$/.test(cells[2])) {
+      table.set(cells[1], { used: Number(cells[2]), total: Number(cells[5]) || 0 });
+    }
+  }
+  const tDram = table.get("DIRAM") ?? table.get("DRAM");
+  const tIram = table.get("IRAM");
+  if (tDram?.total) ramTotalBytes = tDram.total + (tIram?.total ?? 0);
+  const dramUsedBytes = tDram ? tDram.used : dramTotalMatch
     ? Number.parseInt(dramTotalMatch[1], 10)
     : (dramDataMatch ? Number.parseInt(dramDataMatch[1], 10) : 0) +
       (dramBssMatch ? Number.parseInt(dramBssMatch[1], 10) : 0);
-  const iramUsedBytes = iramMatch ? Number.parseInt(iramMatch[1], 10) : 0;
+  const iramUsedBytes = tIram ? tIram.used : iramMatch ? Number.parseInt(iramMatch[1], 10) : 0;
   const ramUsedBytes = dramUsedBytes + iramUsedBytes;
 
   return {

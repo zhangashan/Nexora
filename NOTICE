@@ -1,0 +1,10 @@
+Nexora
+
+本软件的前端基于 scratch-gui（https://github.com/scratchfoundation/scratch-gui，commit dae2a97）修改，
+按 GNU Affero General Public License v3.0（AGPL-3.0-only）授权，全文见 LICENSE。
+上游版权与许可声明保留在 apps/gui/LICENSE、apps/gui/README.md。
+
+Scratch 名称、Logo 与 Scratch Cat 是其权利人的商标。Nexora 与 Scratch 官方无隶属关系，也未获其背书。
+商标说明见 apps/gui/TRADEMARK。
+
+firmware/ 下的运行库与生成模板计划单独授权（MIT 或 Apache-2.0），具体许可待确认。

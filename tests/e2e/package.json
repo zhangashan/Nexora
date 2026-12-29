@@ -1,0 +1,14 @@
+{
+  "name": "@nexora/e2e",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Nexora Scratch 版 Playwright 端到端测试（独立依赖，不进入业务包）",
+  "scripts": {
+    "test": "playwright test -c playwright.config.ts",
+    "report": "playwright show-report playwright-report"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.1"
+  },
+  "type": "module"
+}

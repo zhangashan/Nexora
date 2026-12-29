@@ -1,0 +1,174 @@
+const path = require('path');
+const fs = require('fs');
+const childProcess = require('child_process');
+const nexoraLibs = require('../../scripts/browser-libs.cjs');
+
+// 直接用 npm start 启动且产物缺失时，先构建 @nexora 浏览器产物。
+const hasLib = name => fs.existsSync(path.join(__dirname, '../../packages', name, 'lib/browser.js'));
+if (!nexoraLibs.every(hasLib)) {
+    childProcess.execFileSync(
+        process.execPath,
+        [path.join(__dirname, '../../scripts/build-contracts.mjs')],
+        {stdio: 'inherit'}
+    );
+}
+
+const nexoraAlias = {};
+nexoraLibs.forEach(name => {
+    const file = path.resolve(__dirname, '../../packages', name, 'lib/browser.js');
+    nexoraAlias['@nexora/'.concat(name, '$')] = file;
+    nexoraAlias['@nexora/'.concat(name, '/browser$')] = file;
+});
+const webpack = require('webpack');
+
+// Plugins
+const CopyWebpackPlugin = require('copy-webpack-plugin');
+const HtmlWebpackPlugin = require('html-webpack-plugin');
+
+const ScratchWebpackConfigBuilder = require('scratch-webpack-configuration');
+
+// const STATIC_PATH = process.env.STATIC_PATH || '/static';
+
+const commonHtmlWebpackPluginOptions = {
+    // Google Tag Manager ID
+    // Looks like 'GTM-XXXXXXX'
+    gtm_id: process.env.GTM_ID || '',
+
+    // Google Tag Manager env & auth info for alterative GTM environments
+    // Looks like '&gtm_auth=0123456789abcdefghijklm&gtm_preview=env-00&gtm_cookies_win=x'
+    // Taken from the middle of: GTM -> Admin -> Environments -> (environment) -> Get Snippet
+    // Blank for production
+    gtm_env_auth: process.env.GTM_ENV_AUTH || ''
+};
+
+const baseConfig = new ScratchWebpackConfigBuilder(
+    {
+        rootPath: path.resolve(__dirname),
+        enableReact: true,
+        shouldSplitChunks: false,
+        publicPath: 'auto'
+    })
+    .setTarget('browserslist')
+    .merge({
+        output: {
+            assetModuleFilename: 'static/assets/[name].[hash][ext][query]',
+            library: {
+                name: 'GUI',
+                type: 'umd2'
+            }
+        },
+        resolve: {
+            alias: nexoraAlias,
+            fallback: {
+                Buffer: require.resolve('buffer/'),
+                stream: require.resolve('stream-browserify')
+            }
+        }
+    })
+    .addModuleRule({
+        test: /\.(svg|png|wav|mp3|gif|jpg)$/,
+        resourceQuery: /^$/, // reject any query string
+        type: 'asset' // let webpack decide on the best type of asset
+    })
+    .addPlugin(new webpack.DefinePlugin({
+        'process.env.DEBUG': Boolean(process.env.DEBUG),
+        'process.env.GA_ID': `"${process.env.GA_ID || 'UA-000000-01'}"`,
+        'process.env.GTM_ENV_AUTH': `"${process.env.GTM_ENV_AUTH || ''}"`,
+        'process.env.GTM_ID': process.env.GTM_ID ? `"${process.env.GTM_ID}"` : null
+    }))
+    .addPlugin(new CopyWebpackPlugin({
+        patterns: [
+            {
+                from: 'node_modules/scratch-blocks/media',
+                to: 'static/blocks-media/default'
+            },
+            {
+                from: 'node_modules/scratch-blocks/media',
+                to: 'static/blocks-media/high-contrast'
+            },
+            {
+                // overwrite some of the default block media with high-contrast versions
+                // this entry must come after copying scratch-blocks/media into the high-contrast directory
+                from: 'src/lib/themes/high-contrast/blocks-media',
+                to: 'static/blocks-media/high-contrast',
+                force: true
+            },
+            {
+                context: 'node_modules/scratch-vm/dist/web',
+                from: 'extension-worker.{js,js.map}',
+                noErrorOnMissing: true
+            }
+        ]
+    }));
+
+if (!process.env.CI) {
+    baseConfig.addPlugin(new webpack.ProgressPlugin());
+}
+
+// build the shipping library in `dist/`
+const distConfig = baseConfig.clone()
+    .merge({
+        entry: {
+            'scratch-gui': path.join(__dirname, 'src/index.js')
+        },
+        output: {
+            path: path.resolve(__dirname, 'dist')
+        }
+    })
+    .addExternals(['react', 'react-dom'])
+    .addPlugin(
+        new CopyWebpackPlugin({
+            patterns: [
+                {
+                    from: 'src/lib/libraries/*.json',
+                    to: 'libraries',
+                    flatten: true
+                }
+            ]
+        })
+    );
+
+// build the examples and debugging tools in `build/`
+const buildConfig = baseConfig.clone()
+    .enableDevServer(process.env.PORT || 8602)
+    .merge({
+        entry: {
+            gui: './src/playground/index.jsx',
+            nexorapreview: './src/playground/nexora-preview.jsx'
+        },
+        output: {
+            path: path.resolve(__dirname, 'build')
+        }
+    })
+    .addPlugin(new HtmlWebpackPlugin({
+        ...commonHtmlWebpackPluginOptions,
+        chunks: ['gui'],
+        template: 'src/playground/index.ejs',
+        title: 'Nexora'
+    }))
+    .addPlugin(new HtmlWebpackPlugin({
+        ...commonHtmlWebpackPluginOptions,
+        chunks: ['nexorapreview'],
+        filename: 'nexora-preview.html',
+        template: 'src/playground/index.ejs',
+        title: 'Nexora Preview'
+    }))
+    .addPlugin(new CopyWebpackPlugin({
+        patterns: [
+            {
+                from: 'static',
+                to: 'static',
+                globOptions: {ignore: ['**/microbit/**']}
+            }
+        ]
+    }));
+
+// Skip building `dist/` unless explicitly requested
+// It roughly doubles build time and isn't needed for `scratch-gui` development
+// If you need non-production `dist/` for local dev, such as for `scratch-www` work, you can run something like:
+// `BUILD_MODE=dist npm run build`
+const buildDist = process.env.NODE_ENV === 'production' || process.env.BUILD_MODE === 'dist';
+
+module.exports = buildDist ?
+    [buildConfig.get(), distConfig.get()] :
+    buildConfig.get();

@@ -1,0 +1,21 @@
+{
+  "id": "proj_esp32s3_st7789_motor_demo",
+  "name": "ESP32-S3 ST7789 电机控制演示工程",
+  "description": "首期基准演示工程：ESP32-S3 + 2.0 英寸 ST7789 240×320 SPI 屏幕，包含主页面、启动/停止按钮、状态文字、运行指示灯与电机 GPIO 控制逻辑。",
+  "schemaVersion": "2.0.0",
+  "createdAt": "2026-12-28T00:00:00.000Z",
+  "updatedAt": "2026-12-29T00:00:00.000Z",
+  "targetMcuId": "mcu_esp32s3",
+  "displayProfileId": "disp_st7789_240x320_spi_2in",
+  "activeMode": "design",
+  "toolchain": {
+    "espIdfVersion": "5.5.7",
+    "lvglVersion": "9.2.0"
+  },
+  "settings": {
+    "autoSave": true,
+    "gridSize": 8,
+    "snapToGrid": true,
+    "defaultTheme": "dark"
+  }
+}

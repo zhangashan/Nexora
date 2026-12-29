@@ -1,0 +1,28 @@
+{
+  "formatVersion": 1,
+  "appVersion": "0.2.0",
+  "files": {
+    "assets/fonts/.gitkeep": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "assets/icons/.gitkeep": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "assets/images/.gitkeep": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "assets/manifest.json": "364b37738032a28a72829f4d2192b70bd9353c9ee8dddfc5b70c2785f995d6ac",
+    "debug/watch.json": "33c9bef974d4b1202701c6b3cef1a14b7336681e7c0210bb6d1efd97155609fd",
+    "hardware/board.json": "a73366e3a0339294e2311bfaf1d18c589ddcd9fe3f6c0ef9c2c4fa0ea3429735",
+    "hardware/buses.json": "440b012872814f7254800f1e95a39d6bfcaffcf9dfdf7a02350ba532cbb1f8b8",
+    "hardware/display.json": "bd8807a8ab38d2fc46c0f0774d0a36b502f2e23b17d4c8ec4bdbfd1941b6cef0",
+    "hardware/peripherals.json": "97cd32895d96773e70a06c8c330256cdfac7861586811c01347edd3ffba540c3",
+    "hardware/pins.json": "cbbb5318d0b643e8ae588d0b2b00a0124954c8a0431049f6454ec2fbaa7ac494",
+    "logic/functions.json": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570",
+    "logic/ir.json": "04befc86e97c53dcdb0b6c821877c128a24b346c15ca171da5da7cfb6ca774e9",
+    "logic/scratch.json": "74ca93f04b81369da12e0e12afe1c95dea6bc2804f08f40b4bdd3472d95db9c2",
+    "logic/sync.json": "2c5f9db951b338fed7eb25072eefe233234debad8194ebc88cd616c28d8a40a6",
+    "logic/variables.json": "9a58377a451cab5bb82a70d7916d5fecab2115bf5a2fa65f70704afd23127e74",
+    "project.json": "ebd9c6e42cd47f9e9862e67759ef86be6f07f59b0ed534377a4a888f8605a9d2",
+    "ui/pages.json": "e7e1c107bc0eb080a9a5ed5d596e993a90224fb4df2726af3cb9c9ca96d6f202",
+    "ui/pages/page_main.json": "e5d7ae08260d7624a7eb0ac49b64eb1a1988c43eb9173d732bffe1398a90bee2",
+    "ui/styles.json": "66236a185671373fd1db6da6fa86c1e911fadd83f8af553543923e51128f20cf",
+    "ui/theme.json": "92fda3424f4d35a6b51b626f1c947e15447087773ca6ec68cd1473fef15984e5",
+    "user/include/user_hooks.h": "4dae2e51b4d615091a5a0aa92cf0ff1b4b4e975b8c573e0b1a6c93d9dfa29dcb",
+    "user/src/user_hooks.c": "e05eb9e6158564a39e70c4df732884a0c7f9b5956e88ff5974686554021fa335"
+  }
+}

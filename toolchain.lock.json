@@ -1,0 +1,73 @@
+{
+  "status": "locked",
+  "owner": "Nexora-代码生成与构建烧录工程师",
+  "lockedAt": "2026-12-29",
+  "espIdf": {
+    "version": "5.5.7",
+    "commit": "90072eb9",
+    "commitFull": "90072eb93770b5edeea9fe97456a240fc71645fd",
+    "supportedRange": "^5.5.0",
+    "targets": [
+      "esp32s3"
+    ],
+    "builtinComponents": [
+      "esp_lcd",
+      "driver",
+      "esp_timer",
+      "esp_adc",
+      "nvs_flash",
+      "freertos"
+    ]
+  },
+  "lvgl": {
+    "version": "9.6.1",
+    "candidate": "9.6.1",
+    "component": "lvgl/lvgl"
+  },
+  "components": {
+    "lvgl/lvgl": {
+      "version": "9.6.1",
+      "componentHash": "86513f796e0ea4ffdff9f59463996e174aa76ffcd45ff2456f425db0ef6c722b",
+      "registry": "https://components.espressif.com/"
+    }
+  },
+  "display": {
+    "driverIc": "ST7789",
+    "interface": "SPI",
+    "width": 240,
+    "height": 320,
+    "colorFormat": "RGB565",
+    "driver": "esp_lcd (ESP-IDF 内置)",
+    "lvglPort": "nexora_bsp 直接对接，不使用 esp_lvgl_port"
+  },
+  "sdkconfig": {
+    "reference": {
+      "CONFIG_IDF_TARGET": "esp32s3",
+      "CONFIG_ESPTOOLPY_FLASHSIZE_4MB": true,
+      "CONFIG_LV_CONF_SKIP": true
+    },
+    "generated": {
+      "CONFIG_IDF_TARGET": "esp32s3",
+      "CONFIG_LV_CONF_SKIP": true,
+      "CONFIG_LV_COLOR_DEPTH_16": true,
+      "CONFIG_PARTITION_TABLE_CUSTOM": true,
+      "CONFIG_PARTITION_TABLE_CUSTOM_FILENAME": "partitions.csv",
+      "CONFIG_ESP_MAIN_TASK_STACK_SIZE": 8192,
+      "CONFIG_FREERTOS_HZ": 1000
+    }
+  },
+  "tools": {
+    "xtensaGcc": "esp-14.4.0_20261030",
+    "cmake": "3.31.6",
+    "ninja": "1.12.1",
+    "python": "3.13.5",
+    "esptool": "4.14.0",
+    "idfComponentManager": "2.5.3",
+    "espIdfSize": "1.8.0"
+  },
+  "node": {
+    "version": "20.20.2",
+    "engines": ">=20.0.0",
+    "pnpm": "10.34.10"
+  }
+}

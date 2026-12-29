@@ -1,0 +1,17 @@
+{
+  "totalRequests": 9,
+  "externalCount": 0,
+  "externalHosts": [],
+  "external": [],
+  "localSample": [
+    "http://localhost:8602/",
+    "http://localhost:8602/gui.js",
+    "http://localhost:8602/chunks/fetch-worker.ca18555b9ac45d3fc5e1.js",
+    "http://localhost:8602/static/blocks-media/default/zoom-out.svg",
+    "http://localhost:8602/static/blocks-media/default/zoom-in.svg",
+    "http://localhost:8602/static/blocks-media/default/zoom-reset.svg",
+    "http://localhost:8602/static/blocks-media/default/dropdown-arrow.svg",
+    "http://localhost:8602/static/blocks-media/default/repeat.svg",
+    "http://localhost:8602/static/favicon.svg"
+  ]
+}

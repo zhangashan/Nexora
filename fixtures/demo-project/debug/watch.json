@@ -1,0 +1,13 @@
+{
+  "variableIds": [
+    "var_motor_running",
+    "var_motor_speed"
+  ],
+  "widgetIds": [
+    "widget_lbl_status",
+    "widget_led_status"
+  ],
+  "peripheralIds": [
+    "periph_motor_ctrl"
+  ]
+}

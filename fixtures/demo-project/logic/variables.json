@@ -1,0 +1,24 @@
+[
+  {
+    "id": "var_motor_running",
+    "name": "电机运行状态",
+    "cSymbol": "g_motor_running",
+    "type": "bool",
+    "scope": "global",
+    "initialValue": false,
+    "persistent": false,
+    "debugWatch": true,
+    "description": "true 表示电机运行中，false 表示已停止"
+  },
+  {
+    "id": "var_motor_speed",
+    "name": "电机目标转速",
+    "cSymbol": "g_motor_speed",
+    "type": "int32",
+    "scope": "global",
+    "initialValue": 1200,
+    "persistent": true,
+    "debugWatch": true,
+    "description": "电机参考转速 (RPM)"
+  }
+]

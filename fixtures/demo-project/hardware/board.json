@@ -1,0 +1,14 @@
+{
+  "mcuId": "mcu_esp32s3",
+  "chip": "esp32s3",
+  "boardName": "ESP32-S3-DevKitC-1 (N16R8)",
+  "flashSizeMB": 16,
+  "psramMode": "octal",
+  "cpuFreqMHz": 240,
+  "usbConnection": "both",
+  "sdkconfigOverrides": {
+    "CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240": true,
+    "CONFIG_SPIRAM": true,
+    "CONFIG_LV_COLOR_DEPTH_16": true
+  }
+}

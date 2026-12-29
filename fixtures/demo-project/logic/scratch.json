@@ -1,0 +1,364 @@
+{
+  "targets": [
+    {
+      "isStage": true,
+      "name": "Stage",
+      "variables": {
+        "var_motor_running": [
+          "电机运行状态",
+          0
+        ],
+        "var_motor_speed": [
+          "电机目标转速",
+          1200
+        ]
+      },
+      "lists": {},
+      "broadcasts": {},
+      "blocks": {
+        "blk_boot": {
+          "opcode": "event_whenflagclicked",
+          "next": "blk_boot_print",
+          "parent": null,
+          "inputs": {},
+          "fields": {},
+          "shadow": false,
+          "topLevel": true,
+          "x": 40,
+          "y": 40
+        },
+        "blk_boot_print": {
+          "opcode": "nxserial_print",
+          "next": null,
+          "parent": "blk_boot",
+          "inputs": {
+            "TEXT": [
+              1,
+              [
+                10,
+                "Nexora motor demo ready"
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "blk_evt_btn_start_click": {
+          "opcode": "nxevent_whenWidgetEvent",
+          "next": "blk_toggle_motor_var",
+          "parent": null,
+          "inputs": {
+            "WIDGET": [
+              1,
+              "blk_evt_btn_start_click_widget"
+            ],
+            "EVENT": [
+              1,
+              "blk_evt_btn_start_click_event"
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": true,
+          "x": 40,
+          "y": 200
+        },
+        "blk_evt_btn_start_click_widget": {
+          "opcode": "nxevent_menu_WIDGET",
+          "next": null,
+          "parent": "blk_evt_btn_start_click",
+          "inputs": {},
+          "fields": {
+            "WIDGET": [
+              "widget_btn_start",
+              null
+            ]
+          },
+          "shadow": true,
+          "topLevel": false
+        },
+        "blk_evt_btn_start_click_event": {
+          "opcode": "nxevent_menu_EVENT",
+          "next": null,
+          "parent": "blk_evt_btn_start_click",
+          "inputs": {},
+          "fields": {
+            "EVENT": [
+              "onClick",
+              null
+            ]
+          },
+          "shadow": true,
+          "topLevel": false
+        },
+        "blk_toggle_motor_var": {
+          "opcode": "control_if_else",
+          "next": null,
+          "parent": "blk_evt_btn_start_click",
+          "inputs": {
+            "CONDITION": [
+              2,
+              "blk_cond"
+            ],
+            "SUBSTACK": [
+              2,
+              "blk_set_off"
+            ],
+            "SUBSTACK2": [
+              2,
+              "blk_set_on"
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "blk_cond": {
+          "opcode": "operator_equals",
+          "next": null,
+          "parent": "blk_toggle_motor_var",
+          "inputs": {
+            "OPERAND1": [
+              3,
+              [
+                12,
+                "电机运行状态",
+                "var_motor_running"
+              ],
+              [
+                10,
+                ""
+              ]
+            ],
+            "OPERAND2": [
+              1,
+              [
+                10,
+                "1"
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "blk_set_off": {
+          "opcode": "data_setvariableto",
+          "next": "blk_write_motor_gpio_off",
+          "parent": "blk_toggle_motor_var",
+          "inputs": {
+            "VALUE": [
+              1,
+              [
+                10,
+                "0"
+              ]
+            ]
+          },
+          "fields": {
+            "VARIABLE": [
+              "电机运行状态",
+              "var_motor_running"
+            ]
+          },
+          "shadow": false,
+          "topLevel": false
+        },
+        "blk_write_motor_gpio_off": {
+          "opcode": "nxdev_setMotor",
+          "next": "blk_update_status_ui_off",
+          "parent": "blk_set_off",
+          "inputs": {
+            "STATE": [
+              1,
+              [
+                10,
+                "0"
+              ]
+            ],
+            "DEVICE": [
+              1,
+              "blk_write_motor_gpio_off_device"
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "blk_write_motor_gpio_off_device": {
+          "opcode": "nxdev_menu_DEVICE",
+          "next": null,
+          "parent": "blk_write_motor_gpio_off",
+          "inputs": {},
+          "fields": {
+            "DEVICE": [
+              "periph_motor_ctrl",
+              null
+            ]
+          },
+          "shadow": true,
+          "topLevel": false
+        },
+        "blk_update_status_ui_off": {
+          "opcode": "nxui_setText",
+          "next": null,
+          "parent": "blk_write_motor_gpio_off",
+          "inputs": {
+            "TEXT": [
+              1,
+              [
+                10,
+                "已停止"
+              ]
+            ],
+            "WIDGET": [
+              1,
+              "blk_update_status_ui_off_widget"
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "blk_update_status_ui_off_widget": {
+          "opcode": "nxui_menu_WIDGET",
+          "next": null,
+          "parent": "blk_update_status_ui_off",
+          "inputs": {},
+          "fields": {
+            "WIDGET": [
+              "widget_lbl_status",
+              null
+            ]
+          },
+          "shadow": true,
+          "topLevel": false
+        },
+        "blk_set_on": {
+          "opcode": "data_setvariableto",
+          "next": "blk_write_motor_gpio",
+          "parent": "blk_toggle_motor_var",
+          "inputs": {
+            "VALUE": [
+              1,
+              [
+                10,
+                "1"
+              ]
+            ]
+          },
+          "fields": {
+            "VARIABLE": [
+              "电机运行状态",
+              "var_motor_running"
+            ]
+          },
+          "shadow": false,
+          "topLevel": false
+        },
+        "blk_write_motor_gpio": {
+          "opcode": "nxdev_setMotor",
+          "next": "blk_update_status_ui",
+          "parent": "blk_set_on",
+          "inputs": {
+            "STATE": [
+              1,
+              [
+                10,
+                "1"
+              ]
+            ],
+            "DEVICE": [
+              1,
+              "blk_write_motor_gpio_device"
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "blk_write_motor_gpio_device": {
+          "opcode": "nxdev_menu_DEVICE",
+          "next": null,
+          "parent": "blk_write_motor_gpio",
+          "inputs": {},
+          "fields": {
+            "DEVICE": [
+              "periph_motor_ctrl",
+              null
+            ]
+          },
+          "shadow": true,
+          "topLevel": false
+        },
+        "blk_update_status_ui": {
+          "opcode": "nxui_setText",
+          "next": null,
+          "parent": "blk_write_motor_gpio",
+          "inputs": {
+            "TEXT": [
+              1,
+              [
+                10,
+                "运行中"
+              ]
+            ],
+            "WIDGET": [
+              1,
+              "blk_update_status_ui_widget"
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "blk_update_status_ui_widget": {
+          "opcode": "nxui_menu_WIDGET",
+          "next": null,
+          "parent": "blk_update_status_ui",
+          "inputs": {},
+          "fields": {
+            "WIDGET": [
+              "widget_lbl_status",
+              null
+            ]
+          },
+          "shadow": true,
+          "topLevel": false
+        }
+      },
+      "comments": {},
+      "currentCostume": 0,
+      "costumes": [
+        {
+          "name": "backdrop1",
+          "dataFormat": "svg",
+          "assetId": "cd21514d0531fdffb22204e0ec5ed84a",
+          "md5ext": "cd21514d0531fdffb22204e0ec5ed84a.svg",
+          "rotationCenterX": 240,
+          "rotationCenterY": 180
+        }
+      ],
+      "sounds": [],
+      "volume": 100,
+      "layerOrder": 0,
+      "tempo": 60,
+      "videoTransparency": 50,
+      "videoState": "off",
+      "textToSpeechLanguage": null
+    }
+  ],
+  "monitors": [],
+  "extensions": [
+    "nxevent",
+    "nxui",
+    "nxdev",
+    "nxserial"
+  ],
+  "meta": {
+    "semver": "3.0.0",
+    "vm": "5.0.300",
+    "agent": "Nexora"
+  }
+}

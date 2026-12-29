@@ -10,14 +10,14 @@
     ".": {
       "types": "./src/index.ts",
       "default": "./src/index.ts"
-    },
-    "./components/SerialMonitorPanel.vue": "./src/components/SerialMonitorPanel.vue"
+    }
   },
   "scripts": {
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@nexora/core-model": "workspace:*"
+    "@nexora/core-model": "workspace:*",
+    "serialport": "^13.0.0"
   },
   "devDependencies": {
     "typescript": "^5.8.3"

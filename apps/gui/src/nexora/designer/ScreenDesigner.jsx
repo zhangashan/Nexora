@@ -1,0 +1,791 @@
+import PropTypes from 'prop-types';
+import React from 'react';
+import bindAll from 'lodash.bindall';
+
+import {dispatchPatch, setActivePage, setSelection, useProject} from '../core';
+import ScreenRenderer from '../screen-render/ScreenRenderer.jsx';
+import ColorInput from './ColorInput.jsx';
+import CommitInput from './CommitInput.jsx';
+import Field from './PropertyField.jsx';
+import SectionTitle from './SectionTitle.jsx';
+import {
+    P1_WIDGET_TYPES,
+    buildAddPageActions,
+    buildAddWidgetActions,
+    buildDeletePageActions,
+    buildDuplicatePageActions,
+    buildMoveWidgetActions,
+    buildRemoveWidgetActions,
+    buildUpdateWidgetActions,
+    findPage,
+    findWidget,
+    sortedPages
+} from './page-ops';
+
+// Scratch 风格配色
+const C = {
+    primary: '#E5F0FF',
+    secondary: '#E9F1FC',
+    tertiary: '#D9E3F2',
+    white: '#FFFFFF',
+    text: '#575E75',
+    blue: '#4C97FF',
+    purple: '#855CD6',
+    border: 'rgba(0, 0, 0, 0.15)',
+    workspace: '#F9F9F9'
+};
+const FONT = '"Helvetica Neue", Helvetica, Arial, sans-serif';
+
+const WIDGET_LABELS = {label: '文本', button: '按钮', rect: '矩形', bar: '进度条'};
+const inputStyle = {
+    fontFamily: FONT,
+    fontSize: 12,
+    color: C.text,
+    border: `1px solid ${C.tertiary}`,
+    borderRadius: 4,
+    padding: '3px 6px',
+    backgroundColor: C.primary,
+    outline: 'none',
+    width: '100%',
+    boxSizing: 'border-box',
+    minWidth: 0
+};
+const ZOOM_PRESETS = [0.5, 0.75, 1, 1.5, 2];
+const THUMB_WIDTH = 96;
+const isNil = v => typeof v === 'undefined' || v === null;
+
+const buttonStyle = (variant, disabled) => ({
+    fontFamily: FONT,
+    fontSize: 12,
+    fontWeight: 'bold',
+    padding: '5px 10px',
+    borderRadius: 16,
+    border: variant === 'primary' ? 'none' : `1px solid ${C.border}`,
+    backgroundColor: variant === 'primary' ? C.blue : C.white,
+    color: variant === 'primary' ? C.white : C.text,
+    cursor: disabled ? 'not-allowed' : 'pointer',
+    opacity: disabled ? 0.5 : 1,
+    outline: 'none',
+    whiteSpace: 'nowrap'
+});
+
+const panelStyle = {
+    backgroundColor: C.white,
+    borderRadius: 8,
+    border: `1px solid ${C.tertiary}`,
+    display: 'flex',
+    flexDirection: 'column',
+    overflow: 'hidden'
+};
+
+
+class ScreenDesigner extends React.Component {
+    constructor (props) {
+        super(props);
+        bindAll(this, [
+            'handleAddPage',
+            'handleDuplicatePage',
+            'handleDeletePage',
+            'handleThumbClick',
+            'handleAddWidgetClick',
+            'handleDeleteWidget',
+            'handleWidgetFieldCommit',
+            'handlePageFieldCommit',
+            'handleWidgetMouseDown',
+            'handleCanvasMouseDown',
+            'handleWindowMouseMove',
+            'handleWindowMouseUp',
+            'handleKeyDown',
+            'handleZoomChange'
+        ]);
+        this.state = {zoom: 1, drag: null};
+    }
+    componentDidMount () {
+        window.addEventListener('keydown', this.handleKeyDown);
+    }
+    componentWillUnmount () {
+        window.removeEventListener('keydown', this.handleKeyDown);
+        this.stopDragListeners();
+    }
+    getPage () {
+        const pages = sortedPages(this.props.project);
+        return findPage(this.props.project, this.props.activePageId) || pages[0] || null;
+    }
+    getSelected () {
+        const page = this.getPage();
+        const ids = this.props.selectedWidgetIds;
+        return page && ids.length ? findWidget(page, ids[0]) : null;
+    }
+    stopDragListeners () {
+        window.removeEventListener('mousemove', this.handleWindowMouseMove);
+        window.removeEventListener('mouseup', this.handleWindowMouseUp);
+    }
+
+    // ---------- 页面操作 ----------
+    handleAddPage () {
+        const r = buildAddPageActions(this.props.project);
+        if (dispatchPatch(r.actions).applied) setActivePage(r.pageId);
+    }
+    handleDuplicatePage () {
+        const page = this.getPage();
+        const r = page && buildDuplicatePageActions(this.props.project, page.id);
+        if (r && dispatchPatch(r.actions).applied) setActivePage(r.pageId);
+    }
+    handleDeletePage () {
+        const page = this.getPage();
+        const r = page && buildDeletePageActions(this.props.project, page.id);
+        if (r && dispatchPatch(r.actions).applied && r.pageId) setActivePage(r.pageId);
+    }
+    handleThumbClick (e) {
+        setActivePage(e.currentTarget.getAttribute('data-page-id'));
+    }
+
+    // ---------- 控件操作 ----------
+    handleAddWidgetClick (e) {
+        const page = this.getPage();
+        if (!page) return;
+        const r = buildAddWidgetActions(page, e.currentTarget.getAttribute('data-widget-type'));
+        if (dispatchPatch(r.actions).applied) setSelection([r.widgetId]);
+    }
+    handleDeleteWidget () {
+        const selected = this.getSelected();
+        if (!selected) return;
+        if (dispatchPatch(buildRemoveWidgetActions(selected.id)).applied) setSelection([]);
+    }
+    handleWidgetFieldCommit (field, value) {
+        const selected = this.getSelected();
+        if (!selected) return;
+        const actions = buildUpdateWidgetActions(selected, field, value);
+        if (actions.length) dispatchPatch(actions);
+    }
+    handlePageFieldCommit (field, value) {
+        const page = this.getPage();
+        if (!page) return;
+        dispatchPatch([{type: 'ui.update_page', pageId: page.id, patch: {[field]: value}}]);
+    }
+    handleZoomChange (e) {
+        this.setState({zoom: Number(e.target.value)});
+    }
+
+    // ---------- 画布拖动 ----------
+    handleWidgetMouseDown (e) {
+        e.stopPropagation();
+        e.preventDefault();
+        const page = this.getPage();
+        const widget = page && findWidget(page, e.currentTarget.getAttribute('data-widget-id'));
+        if (!widget) return;
+        setSelection([widget.id]);
+        if (widget.locked) return;
+        this.setState({
+            drag: {
+                id: widget.id,
+                startX: e.clientX,
+                startY: e.clientY,
+                origX: widget.x,
+                origY: widget.y,
+                dx: 0,
+                dy: 0
+            }
+        });
+        window.addEventListener('mousemove', this.handleWindowMouseMove);
+        window.addEventListener('mouseup', this.handleWindowMouseUp);
+    }
+    handleCanvasMouseDown (e) {
+        if (e.target === e.currentTarget || e.target.getAttribute('data-canvas-bg') === 'true') setSelection([]);
+    }
+    handleWindowMouseMove (e) {
+        const d = this.state.drag;
+        if (!d) return;
+        const scale = this.state.zoom;
+        this.setState({
+            drag: Object.assign({}, d, {
+                dx: (e.clientX - d.startX) / scale,
+                dy: (e.clientY - d.startY) / scale
+            })
+        });
+    }
+    handleWindowMouseUp (e) {
+        const d = this.state.drag;
+        this.stopDragListeners();
+        this.setState({drag: null});
+        const page = this.getPage();
+        if (!d || !page) return;
+        const widget = findWidget(page, d.id);
+        if (!widget) return;
+        const scale = this.state.zoom;
+        const dx = (e.clientX - d.startX) / scale;
+        const dy = (e.clientY - d.startY) / scale;
+        if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) return;
+        const actions = buildMoveWidgetActions(widget, d.origX + dx, d.origY + dy, page);
+        if (actions.length) dispatchPatch(actions);
+    }
+    handleKeyDown (e) {
+        const tag = e.target && e.target.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+        if (e.key === 'Delete' || e.key === 'Backspace') {
+            if (!this.getSelected()) return;
+            e.preventDefault();
+            this.handleDeleteWidget();
+        }
+    }
+
+    renderOverlay (page, previewWidget) {
+        const {drag} = this.state;
+        return (
+            <React.Fragment>
+                {page.widgets.filter(w => w.visible !== false)
+                    .map(w => {
+                        const shown = previewWidget && w.id === previewWidget.id ? previewWidget : w;
+                        return (
+                            <div
+                                key={w.id}
+                                data-testid={`designer-widget-hit-${w.id}`}
+                                data-widget-id={w.id}
+                                onMouseDown={this.handleWidgetMouseDown}
+                                style={{
+                                    position: 'absolute',
+                                    left: shown.x,
+                                    top: shown.y,
+                                    width: shown.width,
+                                    height: shown.height,
+                                    cursor: w.locked ? 'not-allowed' : 'move',
+                                    zIndex: 1000 + (w.zIndex || 0)
+                                }}
+                            />
+                        );
+                    })}
+                {previewWidget ? (
+                    <div
+                        data-testid="designer-selection-outline"
+                        data-dragging={drag ? 'true' : 'false'}
+                        style={{
+                            position: 'absolute',
+                            left: previewWidget.x - 2,
+                            top: previewWidget.y - 2,
+                            width: previewWidget.width + 4,
+                            height: previewWidget.height + 4,
+                            border: `2px solid ${C.blue}`,
+                            borderRadius: 3,
+                            boxSizing: 'border-box',
+                            pointerEvents: 'none',
+                            zIndex: 2000,
+                            boxShadow: '0 0 0 1px rgba(255,255,255,0.8)'
+                        }}
+                    >
+                        <span
+                            data-handle="tl"
+                            style={{
+                                position: 'absolute',
+                                left: -4,
+                                top: -4,
+                                width: 8,
+                                height: 8,
+                                borderRadius: 2,
+                                backgroundColor: C.white,
+                                border: `2px solid ${C.blue}`,
+                                boxSizing: 'border-box'
+                            }}
+                        />
+                        <span
+                            data-handle="tr"
+                            style={{
+                                position: 'absolute',
+                                right: -4,
+                                top: -4,
+                                width: 8,
+                                height: 8,
+                                borderRadius: 2,
+                                backgroundColor: C.white,
+                                border: `2px solid ${C.blue}`,
+                                boxSizing: 'border-box'
+                            }}
+                        />
+                        <span
+                            data-handle="bl"
+                            style={{
+                                position: 'absolute',
+                                left: -4,
+                                bottom: -4,
+                                width: 8,
+                                height: 8,
+                                borderRadius: 2,
+                                backgroundColor: C.white,
+                                border: `2px solid ${C.blue}`,
+                                boxSizing: 'border-box'
+                            }}
+                        />
+                        <span
+                            data-handle="br"
+                            style={{
+                                position: 'absolute',
+                                right: -4,
+                                bottom: -4,
+                                width: 8,
+                                height: 8,
+                                borderRadius: 2,
+                                backgroundColor: C.white,
+                                border: `2px solid ${C.blue}`,
+                                boxSizing: 'border-box'
+                            }}
+                        />
+                        <span
+                            data-testid="designer-selection-label"
+                            style={{
+                                position: 'absolute',
+                                left: -2,
+                                top: previewWidget.y > 18 ? -20 : previewWidget.height + 6,
+                                fontSize: 10,
+                                lineHeight: '14px',
+                                padding: '0 4px',
+                                borderRadius: 3,
+                                backgroundColor: C.blue,
+                                color: C.white,
+                                whiteSpace: 'nowrap'
+                            }}
+                        >
+                            {`${Math.round(previewWidget.x)}, ${Math.round(previewWidget.y)}`}
+                        </span>
+                    </div>
+                ) : null}
+            </React.Fragment>
+        );
+    }
+
+    renderProperties (page, selected) {
+        if (!selected) {
+            return (
+                <React.Fragment>
+                    <div style={{fontSize: 12, marginBottom: 8}}>{'未选中控件，显示页面属性'}</div>
+                    <Field label="页面名称">
+                        <CommitInput
+                            field="name"
+                            testId="designer-page-name"
+                            value={page.name}
+                            onCommit={this.handlePageFieldCommit}
+                        />
+                    </Field>
+                    <Field label="背景颜色">
+                        <ColorInput
+                            field="backgroundColor"
+                            testId="designer-page-bg-color"
+                            value={page.backgroundColor}
+                            onCommit={this.handlePageFieldCommit}
+                        />
+                    </Field>
+                    <Field label="尺寸">
+                        <span style={{fontSize: 12}}>{`${page.width} × ${page.height}`}</span>
+                    </Field>
+                </React.Fragment>
+            );
+        }
+        const style = selected.style || {};
+        const props = selected.props || {};
+        const isText = selected.type === 'label' || selected.type === 'button';
+        const commit = this.handleWidgetFieldCommit;
+        return (
+            <React.Fragment>
+                <div
+                    data-testid="designer-prop-type"
+                    style={{fontSize: 12, fontWeight: 'bold', marginBottom: 8, color: C.purple}}
+                >
+                    {`${WIDGET_LABELS[selected.type] || selected.type} · ${selected.name}`}
+                </div>
+                <Field label="X">
+                    <CommitInput
+                        field="x"
+                        type="number"
+                        testId="designer-prop-x"
+                        value={selected.x}
+                        onCommit={commit}
+                    />
+                </Field>
+                <Field label="Y">
+                    <CommitInput
+                        field="y"
+                        type="number"
+                        testId="designer-prop-y"
+                        value={selected.y}
+                        onCommit={commit}
+                    />
+                </Field>
+                <Field label="宽">
+                    <CommitInput
+                        field="width"
+                        type="number"
+                        min={1}
+                        testId="designer-prop-width"
+                        value={selected.width}
+                        onCommit={commit}
+                    />
+                </Field>
+                <Field label="高">
+                    <CommitInput
+                        field="height"
+                        type="number"
+                        min={1}
+                        testId="designer-prop-height"
+                        value={selected.height}
+                        onCommit={commit}
+                    />
+                </Field>
+                {isText ? (
+                    <React.Fragment>
+                        <Field label="文本">
+                            <CommitInput
+                                field="text"
+                                testId="designer-prop-text"
+                                value={isNil(props.text) ? '' : String(props.text)}
+                                onCommit={commit}
+                            />
+                        </Field>
+                        <Field label="文字颜色">
+                            <ColorInput
+                                field="textColor"
+                                testId="designer-prop-text-color"
+                                value={style.textColor}
+                                onCommit={commit}
+                            />
+                        </Field>
+                        <Field label="字号">
+                            <CommitInput
+                                field="fontSize"
+                                type="number"
+                                min={1}
+                                testId="designer-prop-font-size"
+                                value={style.fontSize || 14}
+                                onCommit={commit}
+                            />
+                        </Field>
+                    </React.Fragment>
+                ) : null}
+                {selected.type === 'label' ? null : (
+                    <Field label={selected.type === 'bar' ? '进度颜色' : '背景颜色'}>
+                        <ColorInput
+                            field="backgroundColor"
+                            testId="designer-prop-bg-color"
+                            value={style.backgroundColor}
+                            onCommit={commit}
+                        />
+                    </Field>
+                )}
+                {selected.type === 'bar' ? (
+                    <React.Fragment>
+                        <Field label="当前值">
+                            <CommitInput
+                                field="value"
+                                type="number"
+                                testId="designer-prop-value"
+                                value={isNil(props.value) ? 0 : Number(props.value)}
+                                onCommit={commit}
+                            />
+                        </Field>
+                        <Field label="最小值">
+                            <CommitInput
+                                field="min"
+                                type="number"
+                                testId="designer-prop-min"
+                                value={isNil(props.min) ? 0 : Number(props.min)}
+                                onCommit={commit}
+                            />
+                        </Field>
+                        <Field label="最大值">
+                            <CommitInput
+                                field="max"
+                                type="number"
+                                testId="designer-prop-max"
+                                value={isNil(props.max) ? 100 : Number(props.max)}
+                                onCommit={commit}
+                            />
+                        </Field>
+                    </React.Fragment>
+                ) : null}
+                <button
+                    data-testid="designer-widget-delete"
+                    style={Object.assign({}, buttonStyle('default'), {marginTop: 8, width: '100%'})}
+                    onClick={this.handleDeleteWidget}
+                >
+                    {'删除控件'}
+                </button>
+            </React.Fragment>
+        );
+    }
+
+    render () {
+        const {project} = this.props;
+        const pages = sortedPages(project);
+        const page = this.getPage();
+        const selected = this.getSelected();
+        const {zoom, drag} = this.state;
+
+        if (!page) {
+            return <div data-testid="designer-screen-designer">{'没有页面'}</div>;
+        }
+
+        // 拖动中的预览位置
+        let previewWidget = selected;
+        if (drag && selected && drag.id === selected.id) {
+            const moved = buildMoveWidgetActions(selected, drag.origX + drag.dx, drag.origY + drag.dy, page);
+            const pos = moved.length ? moved[0].patch : {x: selected.x, y: selected.y};
+            previewWidget = Object.assign({}, selected, pos);
+        }
+        const displayPage = previewWidget && previewWidget !== selected ? Object.assign({}, page, {
+            widgets: page.widgets.map(w => (w.id === selected.id ? previewWidget : w))
+        }) : page;
+
+        return (
+            <div
+                data-testid="designer-screen-designer"
+                style={{
+                    display: 'flex',
+                    width: '100%',
+                    height: '100%',
+                    minHeight: 520,
+                    boxSizing: 'border-box',
+                    fontFamily: FONT,
+                    color: C.text,
+                    backgroundColor: C.primary,
+                    padding: 8
+                }}
+            >
+                {/* 左侧：页面（幻灯片）缩略图 */}
+                <div
+                    data-testid="designer-page-list"
+                    style={Object.assign({}, panelStyle, {width: 150, flexShrink: 0, marginRight: 8})}
+                >
+                    <SectionTitle>{`页面 (${pages.length})`}</SectionTitle>
+                    <div style={{display: 'flex', padding: 6, flexWrap: 'wrap'}}>
+                        <button
+                            data-testid="designer-page-add"
+                            style={Object.assign({}, buttonStyle('primary'), {marginRight: 4, marginBottom: 4})}
+                            onClick={this.handleAddPage}
+                            title="新建页面"
+                        >
+                            {'+ 新建'}
+                        </button>
+                        <button
+                            data-testid="designer-page-duplicate"
+                            style={Object.assign({}, buttonStyle('default'), {marginRight: 4, marginBottom: 4})}
+                            onClick={this.handleDuplicatePage}
+                            title="复制当前页面"
+                        >
+                            {'复制'}
+                        </button>
+                        <button
+                            data-testid="designer-page-delete"
+                            style={Object.assign({}, buttonStyle('default', pages.length <= 1), {marginBottom: 4})}
+                            disabled={pages.length <= 1}
+                            onClick={this.handleDeletePage}
+                            title={pages.length <= 1 ? '最后一页不可删除' : '删除当前页面'}
+                        >
+                            {'删除'}
+                        </button>
+                    </div>
+                    <div style={{overflowY: 'auto', flex: 1, padding: '4px 6px 8px'}}>
+                        {pages.map((p, i) => {
+                            const active = p.id === page.id;
+                            return (
+                                <div
+                                    key={p.id}
+                                    data-testid={`designer-page-thumb-${p.id}`}
+                                    data-page-id={p.id}
+                                    data-active={active ? 'true' : 'false'}
+                                    onClick={this.handleThumbClick}
+                                    style={{
+                                        display: 'flex',
+                                        alignItems: 'flex-start',
+                                        padding: 4,
+                                        marginBottom: 6,
+                                        borderRadius: 8,
+                                        cursor: 'pointer',
+                                        backgroundColor: active ? C.primary : 'transparent',
+                                        border: `2px solid ${active ? C.blue : 'transparent'}`
+                                    }}
+                                >
+                                    <span
+                                        style={{
+                                            width: 16,
+                                            fontSize: 11,
+                                            fontWeight: 'bold',
+                                            color: active ? C.blue : C.text,
+                                            paddingTop: 2
+                                        }}
+                                    >
+                                        {i + 1}
+                                    </span>
+                                    <div
+                                        style={{
+                                            display: 'flex',
+                                            flexDirection: 'column',
+                                            alignItems: 'center',
+                                            pointerEvents: 'none'
+                                        }}
+                                    >
+                                        <div
+                                            style={{
+                                                border: `1px solid ${C.border}`,
+                                                borderRadius: 4,
+                                                overflow: 'hidden',
+                                                lineHeight: 0
+                                            }}
+                                        >
+                                            <ScreenRenderer
+                                                page={p}
+                                                scale={THUMB_WIDTH / (p.width || 240)}
+                                                mode="design"
+                                            />
+                                        </div>
+                                        <span
+                                            style={{
+                                                fontSize: 11,
+                                                marginTop: 3,
+                                                lineHeight: '14px',
+                                                maxWidth: THUMB_WIDTH + 8,
+                                                overflow: 'hidden',
+                                                textOverflow: 'ellipsis',
+                                                whiteSpace: 'nowrap'
+                                            }}
+                                        >
+                                            {p.name}
+                                        </span>
+                                    </div>
+                                </div>
+                            );
+                        })}
+                    </div>
+                </div>
+
+                {/* 中间：画布编辑区 */}
+                <div
+                    data-testid="designer-canvas-area"
+                    style={Object.assign({}, panelStyle, {flex: 1, minWidth: 0, marginRight: 8})}
+                >
+                    <div
+                        style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            padding: '6px 10px',
+                            backgroundColor: C.secondary,
+                            borderBottom: `1px solid ${C.tertiary}`,
+                            flexWrap: 'wrap'
+                        }}
+                    >
+                        <span style={{fontSize: 12, fontWeight: 'bold', marginRight: 8}}>{'添加控件'}</span>
+                        {P1_WIDGET_TYPES.map(type => (
+                            <button
+                                key={type}
+                                data-testid={`designer-add-${type}`}
+                                data-widget-type={type}
+                                style={Object.assign({}, buttonStyle('default'), {marginRight: 6})}
+                                onClick={this.handleAddWidgetClick}
+                            >
+                                {`+ ${WIDGET_LABELS[type]}`}
+                            </button>
+                        ))}
+                        <span style={{flex: 1}} />
+                        <span style={{fontSize: 12, marginRight: 6}}>{'缩放'}</span>
+                        <select
+                            data-testid="designer-zoom"
+                            value={zoom}
+                            onChange={this.handleZoomChange}
+                            style={Object.assign({}, inputStyle, {width: 72})}
+                        >
+                            {ZOOM_PRESETS.map(z => (
+                                <option
+                                    key={z}
+                                    value={z}
+                                >
+                                    {`${Math.round(z * 100)}%`}
+                                </option>
+                            ))}
+                        </select>
+                    </div>
+                    <div
+                        data-testid="designer-canvas-workspace"
+                        data-canvas-bg="true"
+                        onMouseDown={this.handleCanvasMouseDown}
+                        style={{
+                            flex: 1,
+                            overflow: 'auto',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            padding: 24,
+                            backgroundColor: C.workspace,
+                            backgroundImage: 'radial-gradient(#D9E3F2 1px, transparent 1px)',
+                            backgroundSize: '16px 16px'
+                        }}
+                    >
+                        <div
+                            data-canvas-bg="true"
+                            style={{
+                                padding: 10,
+                                backgroundColor: '#3B3F4A',
+                                borderRadius: 14,
+                                boxShadow: '0 4px 16px rgba(0,0,0,0.25)',
+                                lineHeight: 0
+                            }}
+                        >
+                            <ScreenRenderer
+                                page={displayPage}
+                                scale={zoom}
+                                mode="design"
+                                overlay={this.renderOverlay(page, previewWidget)}
+                            />
+                        </div>
+                    </div>
+                    <div
+                        data-testid="designer-status-bar"
+                        style={{
+                            fontSize: 11,
+                            padding: '4px 10px',
+                            borderTop: `1px solid ${C.tertiary}`,
+                            backgroundColor: C.white,
+                            display: 'flex'
+                        }}
+                    >
+                        <span style={{marginRight: 12}}>{`页面：${page.name}`}</span>
+                        <span style={{marginRight: 12}}>{`分辨率：${page.width} × ${page.height}`}</span>
+                        <span style={{marginRight: 12}}>{`控件：${page.widgets.length}`}</span>
+                        {selected ? <span>{`选中：${selected.name}`}</span> : null}
+                    </div>
+                </div>
+
+                {/* 右侧：属性栏 */}
+                <div
+                    data-testid="designer-property-panel"
+                    style={Object.assign({}, panelStyle, {width: 220, flexShrink: 0})}
+                >
+                    <SectionTitle>{'属性'}</SectionTitle>
+                    <div style={{padding: 10, overflowY: 'auto', flex: 1}}>
+                        {this.renderProperties(page, selected)}
+                    </div>
+                </div>
+            </div>
+        );
+    }
+}
+
+ScreenDesigner.propTypes = {
+    project: PropTypes.shape({}).isRequired,
+    activePageId: PropTypes.string,
+    selectedWidgetIds: PropTypes.arrayOf(PropTypes.string).isRequired
+};
+
+// 挂载组件：props 仅 {vm}，状态来自 core 公共 store
+const ScreenDesignerMount = ({vm}) => {
+    const project = useProject(s => s.project);
+    const activePageId = useProject(s => s.activePageId);
+    const selectedWidgetIds = useProject(s => s.selectedWidgetIds);
+    return (
+        <ScreenDesigner
+            vm={vm}
+            project={project}
+            activePageId={activePageId}
+            selectedWidgetIds={selectedWidgetIds}
+        />
+    );
+};
+ScreenDesignerMount.propTypes = {vm: PropTypes.shape({})};
+
+export {ScreenDesigner};
+export default ScreenDesignerMount;

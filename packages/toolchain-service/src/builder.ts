@@ -1,6 +1,7 @@
-import { access, mkdir, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import * as path from "node:path";
 import type {
+  NexoraProject,
   BuildLogEvent,
   BuildResult,
   HardwareConfigService,
@@ -10,7 +11,7 @@ import {
   parseAndMapCompilerOutput,
   type MappedBuildDiagnostic,
 } from "./errorMapper.js";
-import { runPreBuildCheckForDir } from "./precheck.js";
+import { runPreBuildCheck, runPreBuildCheckForDir } from "./precheck.js";
 import { NodeCommandRunner, type CommandRunner } from "./runner.js";
 import {
   buildSimulatedFirmwareSizeReport,
@@ -49,6 +50,20 @@ export interface BuildOrchestratorOptions {
   /** 测试注入：在仿真模式下模拟编译器输出行 */
   simulatedCompilerLines?: string[];
   simulatedExitCode?: number;
+  /** 直接传入内存模型（schema 2.0 的目录布局无法由旧加载器读取） */
+  project?: NexoraProject;
+  signal?: AbortSignal;
+}
+
+/** 把 ninja 的 "[n/m] ..." 映射到 30–85%。 */
+export function parseNinjaProgress(line: string): number | null {
+  const m = /^\[(\d+)\/(\d+)\]/.exec(line);
+  if (!m || Number(m[2]) === 0) return null;
+  return 30 + Math.floor((Math.min(Number(m[1]), Number(m[2])) / Number(m[2])) * 55);
+}
+
+async function readOr(p: string): Promise<string> {
+  try { return await readFile(p, "utf8"); } catch { return ""; }
 }
 
 export function buildIdfBuildArgs(firmwareDir: string, chip: string): string[] {
@@ -94,7 +109,9 @@ export async function orchestrateFirmwareBuild(
   emitProgress("precheck", 5, "执行项目完整性与 GPIO 引脚冲突预检...");
   emitLog("stdout", "[nexora-build] Stage 1/5: Pre-build integrity & GPIO conflict check");
 
-  const precheck = await runPreBuildCheckForDir(rootDir, options?.hardwareService);
+  const precheck = options?.project
+    ? runPreBuildCheck(options.project, options.hardwareService)
+    : await runPreBuildCheckForDir(rootDir, options?.hardwareService);
   if (!precheck.ok) {
     emitLog("stderr", `[nexora-build] Pre-build check failed with ${precheck.errorCount} error(s).`);
     emitProgress("failed", 100, `预检失败：${precheck.errorCount} 个错误`);
@@ -132,7 +149,7 @@ export async function orchestrateFirmwareBuild(
 
   const chip = precheck.project?.hardware.board.chip ?? "esp32s3";
   const projectBinName = `${(precheck.project?.meta.id ?? "nexora_app").replace(/[^a-zA-Z0-9_]/g, "_")}.bin`;
-  const firmwareBinPath = path.join(buildDir, projectBinName);
+  let firmwareBinPath = path.join(buildDir, projectBinName);
   const sourceMap = await loadSourceMapFromProjectDir(rootDir);
 
   // 决定执行模式：cli 或 simulated
@@ -141,7 +158,14 @@ export async function orchestrateFirmwareBuild(
     effectiveMode = "cli";
   } else if (options?.mode === "auto" || !options?.mode) {
     const probe = await runner.run(options?.idfCommand ?? "idf.py", ["--version"]);
-    effectiveMode = probe.exitCode === 0 ? "cli" : "simulated";
+    if (probe.exitCode !== 0) {
+      // 缺少工具链必须报错；仿真只能通过 mode: "simulated" 显式开启
+      const diag = { code: "TOOLCHAIN_MISSING", severity: "error" as const, message: "未检测到 ESP-IDF 工具链，请先安装或配置 ESP-IDF" };
+      emitLog("stderr", `[nexora-build] ${diag.message}`);
+      emitProgress("failed", 100, diag.message);
+      return { success: false, exitCode: 127, durationMs: Date.now() - startedAt, diagnostics: [...precheck.diagnostics, diag], mappedDiagnostics: [], mode: "cli" };
+    }
+    effectiveMode = "cli";
   }
 
   const collectedOutputLines: string[] = [];
@@ -149,16 +173,24 @@ export async function orchestrateFirmwareBuild(
   if (effectiveMode === "cli") {
     emitProgress("configure", 30, `调用 idf.py 配置并构建 (${chip})...`);
     const idfCmd = options?.idfCommand ?? "idf.py";
-    const args = buildIdfBuildArgs(firmwareDir, chip);
+    // set-target 会清空构建目录，目标未变时跳过以保留增量编译
+    const configured = (await readOr(path.join(firmwareDir, "sdkconfig"))).includes(`CONFIG_IDF_TARGET="${chip}"`);
+    const args = configured ? ["-C", firmwareDir, "build"] : buildIdfBuildArgs(firmwareDir, chip);
+    let lastPercent = 30;
     emitLog("stdout", `[nexora-build] Running: ${idfCmd} ${args.join(" ")}`);
 
     const res = await runner.run(idfCmd, args, {
       cwd: firmwareDir,
+      signal: options?.signal,
       onStdoutLine: (line) => {
         collectedOutputLines.push(line);
         emitLog("stdout", line);
-        if (line.includes("[") && line.includes("Building")) {
-          emitProgress("compile", 65, "正在编译 ESP-IDF 与 LVGL 组件...");
+        const pct = parseNinjaProgress(line);
+        if (pct !== null && !line.includes("Linking")) {
+          if (pct > lastPercent) {
+            lastPercent = pct;
+            emitProgress("compile", pct, "正在编译 ESP-IDF 与 LVGL 组件...");
+          }
         } else if (line.includes("Linking")) {
           emitProgress("link", 85, "正在链接固件镜像...");
         }
@@ -184,6 +216,10 @@ export async function orchestrateFirmwareBuild(
       };
     }
 
+    try {
+      const desc = JSON.parse((await readOr(path.join(buildDir, "project_description.json"))) || "{}") as { app_bin?: string };
+      if (desc.app_bin) firmwareBinPath = path.join(buildDir, path.basename(desc.app_bin));
+    } catch { /* 保留推导出的文件名 */ }
     emitProgress("size_report", 92, "统计固件体积与 Flash/RAM 占用...");
     const sizeRes = await runner.run(idfCmd, buildIdfSizeArgs(firmwareDir), { cwd: firmwareDir });
     const sizeReport = parseIdfSizeOutput(sizeRes.stdout, {

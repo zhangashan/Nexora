@@ -15,3 +15,4 @@ export * from "./runner.js";
 export * from "./builder.js";
 export * from "./flasher.js";
 export * from "./service.js";
+export * from "./portLease.js";

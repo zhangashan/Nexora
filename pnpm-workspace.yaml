@@ -1,3 +1,5 @@
+# apps/gui 使用独立的 npm 与 package-lock.json，不纳入 pnpm workspace
 packages:
-  - "apps/*"
+  - "apps/desktop"
+  - "apps/agent"
   - "packages/*"

@@ -50,4 +50,6 @@ export {
 } from "./loopbackServer.js";
 export type { AiLoopbackServer, AiLoopbackServerOptions, LoopbackRequestRecord } from "./loopbackServer.js";
 
+export * from "./tools/index.js";
+
 export const PACKAGE_NAME = "@nexora/ai-assistant" as const;

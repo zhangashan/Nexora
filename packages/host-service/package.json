@@ -1,0 +1,25 @@
+{
+  "name": "@nexora/host-service",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "本地服务层，供 Electron IPC 与 local-agent 共用",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@nexora/ai-assistant": "workspace:*",
+    "@nexora/contracts": "workspace:*",
+    "@nexora/core-model": "workspace:*",
+    "@nexora/device-service": "workspace:*",
+    "serialport": "^13.0.0"
+  }
+}

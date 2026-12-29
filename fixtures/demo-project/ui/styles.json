@@ -1,0 +1,14 @@
+[
+  {
+    "id": "style_primary_btn",
+    "name": "主操作按钮样式",
+    "style": {
+      "backgroundColor": "#3B82F6",
+      "textColor": "#FFFFFF",
+      "fontSize": 18,
+      "fontWeight": "bold",
+      "borderRadius": 10,
+      "textAlign": "center"
+    }
+  }
+]

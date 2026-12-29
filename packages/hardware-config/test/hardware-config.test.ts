@@ -1,5 +1,3 @@
-import { access } from "node:fs/promises";
-import * as path from "node:path";
 import { describe, expect, it } from "vitest";
 import { createEsp32S3MotorDemoProject } from "@nexora/core-model";
 import {
@@ -262,12 +260,5 @@ describe("@nexora/hardware-config", () => {
     const vnode = renderedComp.render(ctx) as { type: string; props: Record<string, string> };
     expect(vnode.type).toBe("section");
     expect(vnode.props["data-valid"]).toBe("true");
-
-    // 确认 Vue 3 SFC 文件存在
-    const sfcPath = path.resolve(
-      process.cwd(),
-      "packages/hardware-config/src/components/HardwareConfigPanel.vue"
-    );
-    await expect(access(sfcPath)).resolves.toBeUndefined();
   });
 });

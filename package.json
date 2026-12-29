@@ -1,18 +1,25 @@
 {
-  "name": "nexora-embedded-monorepo",
-  "version": "0.1.0",
+  "name": "nexora",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
-  "description": "Nexora 一体化嵌入式可视化开发平台 Monorepo",
+  "license": "AGPL-3.0-only",
+  "description": "Nexora 一体化嵌入式可视化开发平台",
   "scripts": {
-    "dev": "pnpm --filter @nexora/desktop dev",
-    "build": "pnpm -r --if-present build",
+    "setup": "pnpm install && npm --prefix apps/gui ci && pnpm build:contracts",
+    "dev": "pnpm build:contracts && node scripts/gui.mjs start",
+    "build": "pnpm build:contracts && node scripts/gui.mjs build",
+    "build:contracts": "node scripts/build-contracts.mjs",
     "typecheck": "pnpm -r typecheck",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "desktop:dev": "pnpm --filter @nexora/desktop dev",
+    "desktop": "pnpm --filter @nexora/desktop start",
+    "build:desktop": "pnpm --filter @nexora/desktop build"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",
+    "esbuild": "^0.25.0",
     "typescript": "^5.8.3",
     "vitest": "^4.1.12"
   },
@@ -24,6 +31,11 @@
     "overrides": {
       "tinypool": ">=2.1.2",
       "minimatch": ">=11.0.8"
-    }
+    },
+    "onlyBuiltDependencies": [
+      "esbuild",
+      "electron",
+      "@serialport/bindings-cpp"
+    ]
   }
 }

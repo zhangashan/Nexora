@@ -33,6 +33,8 @@ export interface ToolchainServiceOptions {
   idfCommand?: string;
   esptoolCommand?: string;
   runner?: CommandRunner;
+  serialLock?: FlashOrchestratorOptions["serialLock"];
+  portLease?: FlashOrchestratorOptions["portLease"];
   deviceService?: Pick<DeviceService, "acquirePort" | "releasePort">;
   hardwareService?: Pick<HardwareConfigService, "validateHardware">;
   onBuildProgress?: (ev: BuildProgressEvent) => void;
@@ -115,6 +117,8 @@ export class DefaultToolchainService implements ToolchainService {
       mode: this.options.mode ?? "auto",
       esptoolCommand: this.options.esptoolCommand,
       runner: this.runner,
+      serialLock: this.options.serialLock,
+      portLease: this.options.portLease,
       deviceService: this.options.deviceService,
       onStage: this.options.onFlashStage,
       onPostFlashReconnect: this.options.onPostFlashReconnect,

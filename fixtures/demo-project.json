@@ -1,0 +1,897 @@
+{
+  "meta": {
+    "id": "proj_esp32s3_st7789_motor_demo",
+    "name": "ESP32-S3 ST7789 电机控制演示工程",
+    "description": "首期基准演示工程：ESP32-S3 + 2.0 英寸 ST7789 240×320 SPI 屏幕，包含主页面、启动/停止按钮、状态文字、运行指示灯与电机 GPIO 控制逻辑。",
+    "schemaVersion": "2.0.0",
+    "createdAt": "2026-12-28T00:00:00.000Z",
+    "updatedAt": "2026-12-29T00:00:00.000Z",
+    "targetMcuId": "mcu_esp32s3",
+    "displayProfileId": "disp_st7789_240x320_spi_2in",
+    "activeMode": "design",
+    "toolchain": {
+      "espIdfVersion": "5.5.7",
+      "lvglVersion": "9.2.0"
+    },
+    "settings": {
+      "autoSave": true,
+      "gridSize": 8,
+      "snapToGrid": true,
+      "defaultTheme": "dark"
+    }
+  },
+  "hardware": {
+    "board": {
+      "mcuId": "mcu_esp32s3",
+      "chip": "esp32s3",
+      "boardName": "ESP32-S3-DevKitC-1 (N16R8)",
+      "flashSizeMB": 16,
+      "psramMode": "octal",
+      "cpuFreqMHz": 240,
+      "usbConnection": "both",
+      "sdkconfigOverrides": {
+        "CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240": true,
+        "CONFIG_SPIRAM": true,
+        "CONFIG_LV_COLOR_DEPTH_16": true
+      }
+    },
+    "display": {
+      "profileId": "disp_st7789_240x320_spi_2in",
+      "vendor": "Generic",
+      "model": "2.0 inch TFT ST7789 SPI",
+      "sizeInch": 2,
+      "width": 240,
+      "height": 320,
+      "driverIc": "ST7789",
+      "interface": "SPI",
+      "rotation": 0,
+      "colorFormat": "RGB565",
+      "colorOrder": "RGB",
+      "invertColors": true,
+      "spi": {
+        "busId": "bus_spi2_display",
+        "freqHz": 40000000,
+        "pins": {
+          "sclk": "pin_spi2_sclk",
+          "mosi": "pin_spi2_mosi",
+          "cs": "pin_disp_cs",
+          "dc": "pin_disp_dc",
+          "rst": "pin_disp_rst",
+          "bl": "pin_disp_bl"
+        }
+      },
+      "bufferLines": 40,
+      "doubleBuffer": true
+    },
+    "pins": [
+      {
+        "id": "pin_spi2_sclk",
+        "gpio": 12,
+        "label": "LCD_SCLK",
+        "mode": "spi",
+        "pull": "none",
+        "ownerId": "bus_spi2_display",
+        "ownerKind": "bus"
+      },
+      {
+        "id": "pin_spi2_mosi",
+        "gpio": 11,
+        "label": "LCD_MOSI",
+        "mode": "spi",
+        "pull": "none",
+        "ownerId": "bus_spi2_display",
+        "ownerKind": "bus"
+      },
+      {
+        "id": "pin_disp_cs",
+        "gpio": 10,
+        "label": "LCD_CS",
+        "mode": "output",
+        "pull": "none",
+        "ownerId": "disp_st7789_240x320_spi_2in",
+        "ownerKind": "display"
+      },
+      {
+        "id": "pin_disp_dc",
+        "gpio": 9,
+        "label": "LCD_DC",
+        "mode": "output",
+        "pull": "none",
+        "ownerId": "disp_st7789_240x320_spi_2in",
+        "ownerKind": "display"
+      },
+      {
+        "id": "pin_disp_rst",
+        "gpio": 14,
+        "label": "LCD_RST",
+        "mode": "output",
+        "pull": "none",
+        "ownerId": "disp_st7789_240x320_spi_2in",
+        "ownerKind": "display"
+      },
+      {
+        "id": "pin_disp_bl",
+        "gpio": 21,
+        "label": "LCD_BL",
+        "mode": "output",
+        "pull": "none",
+        "ownerId": "disp_st7789_240x320_spi_2in",
+        "ownerKind": "display"
+      },
+      {
+        "id": "pin_motor_ctrl",
+        "gpio": 5,
+        "label": "MOTOR_CTRL",
+        "mode": "output",
+        "pull": "down",
+        "ownerId": "periph_motor_ctrl",
+        "ownerKind": "peripheral",
+        "notes": "电机启停控制高电平有效"
+      }
+    ],
+    "buses": [
+      {
+        "id": "bus_spi2_display",
+        "name": "SPI2 Display Bus",
+        "kind": "SPI",
+        "host": "SPI2_HOST",
+        "pinIds": [
+          "pin_spi2_sclk",
+          "pin_spi2_mosi"
+        ],
+        "params": {
+          "maxTransferBytes": 19200,
+          "dmaEnabled": true
+        }
+      }
+    ],
+    "peripherals": [
+      {
+        "id": "periph_motor_ctrl",
+        "name": "直流电机控制",
+        "kind": "motor",
+        "pinIds": [
+          "pin_motor_ctrl"
+        ],
+        "config": {
+          "activeHigh": true,
+          "defaultState": false
+        }
+      }
+    ]
+  },
+  "ui": {
+    "pages": [
+      {
+        "id": "page_main",
+        "name": "主页面",
+        "width": 240,
+        "height": 320,
+        "backgroundColor": "#0F172A",
+        "layoutMode": "fixed",
+        "isEntryPage": true,
+        "order": 0,
+        "widgets": [
+          {
+            "id": "widget_lbl_title",
+            "pageId": "page_main",
+            "name": "标题文字",
+            "type": "label",
+            "x": 20,
+            "y": 20,
+            "width": 200,
+            "height": 32,
+            "zIndex": 1,
+            "visible": true,
+            "locked": false,
+            "disabled": false,
+            "style": {
+              "textColor": "#F8FAFC",
+              "fontSize": 20,
+              "fontWeight": "bold",
+              "textAlign": "center"
+            },
+            "props": {
+              "text": "电机控制面板"
+            },
+            "bindings": [],
+            "assetRefs": []
+          },
+          {
+            "id": "widget_led_status",
+            "pageId": "page_main",
+            "name": "运行指示灯",
+            "type": "led",
+            "x": 104,
+            "y": 76,
+            "width": 32,
+            "height": 32,
+            "zIndex": 2,
+            "visible": true,
+            "locked": false,
+            "disabled": false,
+            "style": {
+              "backgroundColor": "#475569",
+              "borderRadius": 16
+            },
+            "props": {
+              "on": false,
+              "onColor": "#22C55E",
+              "offColor": "#475569"
+            },
+            "bindings": [
+              {
+                "widgetId": "widget_led_status",
+                "property": "on",
+                "variableId": "var_motor_running",
+                "direction": "read"
+              }
+            ],
+            "assetRefs": []
+          },
+          {
+            "id": "widget_lbl_status",
+            "pageId": "page_main",
+            "name": "电机状态文字",
+            "type": "label",
+            "x": 24,
+            "y": 128,
+            "width": 192,
+            "height": 36,
+            "zIndex": 3,
+            "visible": true,
+            "locked": false,
+            "disabled": false,
+            "style": {
+              "backgroundColor": "#1E293B",
+              "textColor": "#E2E8F0",
+              "fontSize": 16,
+              "textAlign": "center",
+              "borderRadius": 8,
+              "padding": 6
+            },
+            "props": {
+              "text": "已停止"
+            },
+            "bindings": [],
+            "assetRefs": []
+          },
+          {
+            "id": "widget_btn_start",
+            "pageId": "page_main",
+            "name": "电机启动按钮",
+            "type": "button",
+            "x": 40,
+            "y": 204,
+            "width": 160,
+            "height": 52,
+            "zIndex": 4,
+            "visible": true,
+            "locked": false,
+            "disabled": false,
+            "styleId": "style_primary_btn",
+            "style": {
+              "backgroundColor": "#3B82F6",
+              "textColor": "#FFFFFF",
+              "fontSize": 18,
+              "fontWeight": "bold",
+              "borderRadius": 10,
+              "textAlign": "center"
+            },
+            "props": {
+              "text": "启动电机"
+            },
+            "bindings": [],
+            "assetRefs": []
+          },
+          {
+            "id": "widget_bar_speed",
+            "pageId": "page_main",
+            "name": "转速进度条",
+            "type": "bar",
+            "x": 40,
+            "y": 176,
+            "width": 160,
+            "height": 12,
+            "zIndex": 5,
+            "visible": true,
+            "locked": false,
+            "disabled": false,
+            "style": {
+              "backgroundColor": "#22C55E",
+              "borderRadius": 6
+            },
+            "props": {
+              "value": 1200,
+              "min": 0,
+              "max": 3000
+            },
+            "bindings": [
+              {
+                "widgetId": "widget_bar_speed",
+                "property": "value",
+                "variableId": "var_motor_speed",
+                "direction": "read",
+                "fallback": 0
+              }
+            ],
+            "assetRefs": []
+          }
+        ]
+      }
+    ],
+    "styles": [
+      {
+        "id": "style_primary_btn",
+        "name": "主操作按钮样式",
+        "style": {
+          "backgroundColor": "#3B82F6",
+          "textColor": "#FFFFFF",
+          "fontSize": 18,
+          "fontWeight": "bold",
+          "borderRadius": 10,
+          "textAlign": "center"
+        }
+      }
+    ],
+    "theme": {
+      "name": "Nexora Industrial Dark",
+      "primaryColor": "#3B82F6",
+      "secondaryColor": "#10B981",
+      "backgroundColor": "#0F172A",
+      "surfaceColor": "#1E293B",
+      "textColor": "#F8FAFC",
+      "dangerColor": "#EF4444",
+      "successColor": "#22C55E",
+      "warningColor": "#F59E0B"
+    }
+  },
+  "logic": {
+    "variables": [
+      {
+        "id": "var_motor_running",
+        "name": "电机运行状态",
+        "cSymbol": "g_motor_running",
+        "type": "bool",
+        "scope": "global",
+        "initialValue": false,
+        "persistent": false,
+        "debugWatch": true,
+        "description": "true 表示电机运行中，false 表示已停止"
+      },
+      {
+        "id": "var_motor_speed",
+        "name": "电机目标转速",
+        "cSymbol": "g_motor_speed",
+        "type": "int32",
+        "scope": "global",
+        "initialValue": 1200,
+        "persistent": true,
+        "debugWatch": true,
+        "description": "电机参考转速 (RPM)"
+      }
+    ],
+    "functions": [],
+    "events": [
+      {
+        "id": "event_boot",
+        "name": "设备启动",
+        "eventType": "onBoot",
+        "sourceKind": "system",
+        "blockId": "blk_boot",
+        "enabled": true
+      },
+      {
+        "id": "event_btn_start_click",
+        "name": "电机启动按钮点击",
+        "eventType": "onClick",
+        "sourceKind": "widget",
+        "sourceId": "widget_btn_start",
+        "blockId": "blk_evt_btn_start_click",
+        "irHandlerNodeId": "ir_evt_btn_start_click",
+        "enabled": true
+      }
+    ],
+    "blocks": {
+      "format": "scratch3",
+      "vmProject": {
+        "targets": [
+          {
+            "isStage": true,
+            "name": "Stage",
+            "variables": {
+              "var_motor_running": [
+                "电机运行状态",
+                0
+              ],
+              "var_motor_speed": [
+                "电机目标转速",
+                1200
+              ]
+            },
+            "lists": {},
+            "broadcasts": {},
+            "blocks": {
+              "blk_boot": {
+                "opcode": "event_whenflagclicked",
+                "next": "blk_boot_print",
+                "parent": null,
+                "inputs": {},
+                "fields": {},
+                "shadow": false,
+                "topLevel": true,
+                "x": 40,
+                "y": 40
+              },
+              "blk_boot_print": {
+                "opcode": "nxserial_print",
+                "next": null,
+                "parent": "blk_boot",
+                "inputs": {
+                  "TEXT": [
+                    1,
+                    [
+                      10,
+                      "Nexora motor demo ready"
+                    ]
+                  ]
+                },
+                "fields": {},
+                "shadow": false,
+                "topLevel": false
+              },
+              "blk_evt_btn_start_click": {
+                "opcode": "nxevent_whenWidgetEvent",
+                "next": "blk_toggle_motor_var",
+                "parent": null,
+                "inputs": {
+                  "WIDGET": [
+                    1,
+                    "blk_evt_btn_start_click_widget"
+                  ],
+                  "EVENT": [
+                    1,
+                    "blk_evt_btn_start_click_event"
+                  ]
+                },
+                "fields": {},
+                "shadow": false,
+                "topLevel": true,
+                "x": 40,
+                "y": 200
+              },
+              "blk_evt_btn_start_click_widget": {
+                "opcode": "nxevent_menu_WIDGET",
+                "next": null,
+                "parent": "blk_evt_btn_start_click",
+                "inputs": {},
+                "fields": {
+                  "WIDGET": [
+                    "widget_btn_start",
+                    null
+                  ]
+                },
+                "shadow": true,
+                "topLevel": false
+              },
+              "blk_evt_btn_start_click_event": {
+                "opcode": "nxevent_menu_EVENT",
+                "next": null,
+                "parent": "blk_evt_btn_start_click",
+                "inputs": {},
+                "fields": {
+                  "EVENT": [
+                    "onClick",
+                    null
+                  ]
+                },
+                "shadow": true,
+                "topLevel": false
+              },
+              "blk_toggle_motor_var": {
+                "opcode": "control_if_else",
+                "next": null,
+                "parent": "blk_evt_btn_start_click",
+                "inputs": {
+                  "CONDITION": [
+                    2,
+                    "blk_cond"
+                  ],
+                  "SUBSTACK": [
+                    2,
+                    "blk_set_off"
+                  ],
+                  "SUBSTACK2": [
+                    2,
+                    "blk_set_on"
+                  ]
+                },
+                "fields": {},
+                "shadow": false,
+                "topLevel": false
+              },
+              "blk_cond": {
+                "opcode": "operator_equals",
+                "next": null,
+                "parent": "blk_toggle_motor_var",
+                "inputs": {
+                  "OPERAND1": [
+                    3,
+                    [
+                      12,
+                      "电机运行状态",
+                      "var_motor_running"
+                    ],
+                    [
+                      10,
+                      ""
+                    ]
+                  ],
+                  "OPERAND2": [
+                    1,
+                    [
+                      10,
+                      "1"
+                    ]
+                  ]
+                },
+                "fields": {},
+                "shadow": false,
+                "topLevel": false
+              },
+              "blk_set_off": {
+                "opcode": "data_setvariableto",
+                "next": "blk_write_motor_gpio_off",
+                "parent": "blk_toggle_motor_var",
+                "inputs": {
+                  "VALUE": [
+                    1,
+                    [
+                      10,
+                      "0"
+                    ]
+                  ]
+                },
+                "fields": {
+                  "VARIABLE": [
+                    "电机运行状态",
+                    "var_motor_running"
+                  ]
+                },
+                "shadow": false,
+                "topLevel": false
+              },
+              "blk_write_motor_gpio_off": {
+                "opcode": "nxdev_setMotor",
+                "next": "blk_update_status_ui_off",
+                "parent": "blk_set_off",
+                "inputs": {
+                  "STATE": [
+                    1,
+                    [
+                      10,
+                      "0"
+                    ]
+                  ],
+                  "DEVICE": [
+                    1,
+                    "blk_write_motor_gpio_off_device"
+                  ]
+                },
+                "fields": {},
+                "shadow": false,
+                "topLevel": false
+              },
+              "blk_write_motor_gpio_off_device": {
+                "opcode": "nxdev_menu_DEVICE",
+                "next": null,
+                "parent": "blk_write_motor_gpio_off",
+                "inputs": {},
+                "fields": {
+                  "DEVICE": [
+                    "periph_motor_ctrl",
+                    null
+                  ]
+                },
+                "shadow": true,
+                "topLevel": false
+              },
+              "blk_update_status_ui_off": {
+                "opcode": "nxui_setText",
+                "next": null,
+                "parent": "blk_write_motor_gpio_off",
+                "inputs": {
+                  "TEXT": [
+                    1,
+                    [
+                      10,
+                      "已停止"
+                    ]
+                  ],
+                  "WIDGET": [
+                    1,
+                    "blk_update_status_ui_off_widget"
+                  ]
+                },
+                "fields": {},
+                "shadow": false,
+                "topLevel": false
+              },
+              "blk_update_status_ui_off_widget": {
+                "opcode": "nxui_menu_WIDGET",
+                "next": null,
+                "parent": "blk_update_status_ui_off",
+                "inputs": {},
+                "fields": {
+                  "WIDGET": [
+                    "widget_lbl_status",
+                    null
+                  ]
+                },
+                "shadow": true,
+                "topLevel": false
+              },
+              "blk_set_on": {
+                "opcode": "data_setvariableto",
+                "next": "blk_write_motor_gpio",
+                "parent": "blk_toggle_motor_var",
+                "inputs": {
+                  "VALUE": [
+                    1,
+                    [
+                      10,
+                      "1"
+                    ]
+                  ]
+                },
+                "fields": {
+                  "VARIABLE": [
+                    "电机运行状态",
+                    "var_motor_running"
+                  ]
+                },
+                "shadow": false,
+                "topLevel": false
+              },
+              "blk_write_motor_gpio": {
+                "opcode": "nxdev_setMotor",
+                "next": "blk_update_status_ui",
+                "parent": "blk_set_on",
+                "inputs": {
+                  "STATE": [
+                    1,
+                    [
+                      10,
+                      "1"
+                    ]
+                  ],
+                  "DEVICE": [
+                    1,
+                    "blk_write_motor_gpio_device"
+                  ]
+                },
+                "fields": {},
+                "shadow": false,
+                "topLevel": false
+              },
+              "blk_write_motor_gpio_device": {
+                "opcode": "nxdev_menu_DEVICE",
+                "next": null,
+                "parent": "blk_write_motor_gpio",
+                "inputs": {},
+                "fields": {
+                  "DEVICE": [
+                    "periph_motor_ctrl",
+                    null
+                  ]
+                },
+                "shadow": true,
+                "topLevel": false
+              },
+              "blk_update_status_ui": {
+                "opcode": "nxui_setText",
+                "next": null,
+                "parent": "blk_write_motor_gpio",
+                "inputs": {
+                  "TEXT": [
+                    1,
+                    [
+                      10,
+                      "运行中"
+                    ]
+                  ],
+                  "WIDGET": [
+                    1,
+                    "blk_update_status_ui_widget"
+                  ]
+                },
+                "fields": {},
+                "shadow": false,
+                "topLevel": false
+              },
+              "blk_update_status_ui_widget": {
+                "opcode": "nxui_menu_WIDGET",
+                "next": null,
+                "parent": "blk_update_status_ui",
+                "inputs": {},
+                "fields": {
+                  "WIDGET": [
+                    "widget_lbl_status",
+                    null
+                  ]
+                },
+                "shadow": true,
+                "topLevel": false
+              }
+            },
+            "comments": {},
+            "currentCostume": 0,
+            "costumes": [
+              {
+                "name": "backdrop1",
+                "dataFormat": "svg",
+                "assetId": "cd21514d0531fdffb22204e0ec5ed84a",
+                "md5ext": "cd21514d0531fdffb22204e0ec5ed84a.svg",
+                "rotationCenterX": 240,
+                "rotationCenterY": 180
+              }
+            ],
+            "sounds": [],
+            "volume": 100,
+            "layerOrder": 0,
+            "tempo": 60,
+            "videoTransparency": 50,
+            "videoState": "off",
+            "textToSpeechLanguage": null
+          }
+        ],
+        "monitors": [],
+        "extensions": [
+          "nxevent",
+          "nxui",
+          "nxdev",
+          "nxserial"
+        ],
+        "meta": {
+          "semver": "3.0.0",
+          "vm": "5.0.300",
+          "agent": "Nexora"
+        }
+      }
+    },
+    "ir": {
+      "version": "1.0.0",
+      "nodes": [
+        {
+          "id": "ir_evt_btn_start_click",
+          "kind": "event_handler",
+          "op": "event.on_click",
+          "label": "当 [电机启动按钮] 被点击时",
+          "targetObjectId": "event_btn_start_click",
+          "params": {
+            "widgetId": "widget_btn_start",
+            "eventType": "onClick"
+          },
+          "children": [
+            "ir_stmt_toggle_motor",
+            "ir_stmt_gpio_write_motor",
+            "ir_stmt_update_lbl_status"
+          ]
+        },
+        {
+          "id": "ir_stmt_toggle_motor",
+          "kind": "logic_statement",
+          "op": "var.toggle",
+          "label": "翻转变量 [电机运行状态]",
+          "targetObjectId": "var_motor_running",
+          "params": {}
+        },
+        {
+          "id": "ir_stmt_gpio_write_motor",
+          "kind": "hardware_op",
+          "op": "peripheral.gpio_write",
+          "label": "输出 [电机运行状态] 到 [直流电机控制]",
+          "targetObjectId": "periph_motor_ctrl",
+          "params": {
+            "valueVarId": "var_motor_running"
+          }
+        },
+        {
+          "id": "ir_stmt_update_lbl_status",
+          "kind": "ui_op",
+          "op": "ui.set_text_conditional",
+          "label": "根据 [电机运行状态] 更新 [电机状态文字]",
+          "targetObjectId": "widget_lbl_status",
+          "params": {
+            "conditionVarId": "var_motor_running",
+            "trueText": "运行中",
+            "falseText": "已停止"
+          }
+        }
+      ],
+      "edges": [
+        {
+          "from": "ir_evt_btn_start_click",
+          "to": "ir_stmt_toggle_motor",
+          "relation": "handles"
+        },
+        {
+          "from": "ir_stmt_toggle_motor",
+          "to": "ir_stmt_gpio_write_motor",
+          "relation": "next"
+        },
+        {
+          "from": "ir_stmt_gpio_write_motor",
+          "to": "ir_stmt_update_lbl_status",
+          "relation": "next"
+        }
+      ],
+      "sourceMap": [
+        {
+          "irNodeId": "ir_evt_btn_start_click",
+          "uiObjectId": "widget_btn_start",
+          "blockId": "blk_evt_btn_start_click"
+        },
+        {
+          "irNodeId": "ir_stmt_toggle_motor",
+          "uiObjectId": "var_motor_running",
+          "blockId": "blk_toggle_motor_var"
+        },
+        {
+          "irNodeId": "ir_stmt_gpio_write_motor",
+          "uiObjectId": "periph_motor_ctrl",
+          "blockId": "blk_write_motor_gpio"
+        },
+        {
+          "irNodeId": "ir_stmt_update_lbl_status",
+          "uiObjectId": "widget_lbl_status",
+          "blockId": "blk_update_status_ui"
+        }
+      ],
+      "syncStatus": {
+        "lastSyncedAt": "2026-12-28T00:00:00.000Z",
+        "state": "synced",
+        "conflicts": []
+      }
+    },
+    "sync": {
+      "lastSyncedAt": "2026-12-28T00:00:00.000Z",
+      "state": "synced",
+      "conflicts": []
+    }
+  },
+  "assets": {
+    "entries": []
+  },
+  "user": {
+    "customNodes": []
+  },
+  "generated": {
+    "schemaVersion": "1.0.0",
+    "generatedAt": null,
+    "projectModelHash": null,
+    "firmwareVersion": "0.1.0",
+    "files": []
+  },
+  "debug": {
+    "watch": {
+      "variableIds": [
+        "var_motor_running",
+        "var_motor_speed"
+      ],
+      "widgetIds": [
+        "widget_lbl_status",
+        "widget_led_status"
+      ],
+      "peripheralIds": [
+        "periph_motor_ctrl"
+      ]
+    },
+    "session": {
+      "lastPort": null,
+      "baudRate": 115200,
+      "protocolVersion": 1,
+      "syncMode": "design_sync"
+    }
+  }
+}

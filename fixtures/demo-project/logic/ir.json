@@ -1,0 +1,95 @@
+{
+  "version": "1.0.0",
+  "nodes": [
+    {
+      "id": "ir_evt_btn_start_click",
+      "kind": "event_handler",
+      "op": "event.on_click",
+      "label": "当 [电机启动按钮] 被点击时",
+      "targetObjectId": "event_btn_start_click",
+      "params": {
+        "widgetId": "widget_btn_start",
+        "eventType": "onClick"
+      },
+      "children": [
+        "ir_stmt_toggle_motor",
+        "ir_stmt_gpio_write_motor",
+        "ir_stmt_update_lbl_status"
+      ]
+    },
+    {
+      "id": "ir_stmt_toggle_motor",
+      "kind": "logic_statement",
+      "op": "var.toggle",
+      "label": "翻转变量 [电机运行状态]",
+      "targetObjectId": "var_motor_running",
+      "params": {}
+    },
+    {
+      "id": "ir_stmt_gpio_write_motor",
+      "kind": "hardware_op",
+      "op": "peripheral.gpio_write",
+      "label": "输出 [电机运行状态] 到 [直流电机控制]",
+      "targetObjectId": "periph_motor_ctrl",
+      "params": {
+        "valueVarId": "var_motor_running"
+      }
+    },
+    {
+      "id": "ir_stmt_update_lbl_status",
+      "kind": "ui_op",
+      "op": "ui.set_text_conditional",
+      "label": "根据 [电机运行状态] 更新 [电机状态文字]",
+      "targetObjectId": "widget_lbl_status",
+      "params": {
+        "conditionVarId": "var_motor_running",
+        "trueText": "运行中",
+        "falseText": "已停止"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "ir_evt_btn_start_click",
+      "to": "ir_stmt_toggle_motor",
+      "relation": "handles"
+    },
+    {
+      "from": "ir_stmt_toggle_motor",
+      "to": "ir_stmt_gpio_write_motor",
+      "relation": "next"
+    },
+    {
+      "from": "ir_stmt_gpio_write_motor",
+      "to": "ir_stmt_update_lbl_status",
+      "relation": "next"
+    }
+  ],
+  "sourceMap": [
+    {
+      "irNodeId": "ir_evt_btn_start_click",
+      "uiObjectId": "widget_btn_start",
+      "blockId": "blk_evt_btn_start_click"
+    },
+    {
+      "irNodeId": "ir_stmt_toggle_motor",
+      "uiObjectId": "var_motor_running",
+      "blockId": "blk_toggle_motor_var"
+    },
+    {
+      "irNodeId": "ir_stmt_gpio_write_motor",
+      "uiObjectId": "periph_motor_ctrl",
+      "blockId": "blk_write_motor_gpio"
+    },
+    {
+      "irNodeId": "ir_stmt_update_lbl_status",
+      "uiObjectId": "widget_lbl_status",
+      "blockId": "blk_update_status_ui"
+    }
+  ],
+  "syncStatus": {
+    "lastSyncedAt": "2026-12-28T00:00:00.000Z",
+    "state": "synced",
+    "conflicts": []
+  }
+}

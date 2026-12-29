@@ -16,7 +16,6 @@ export function emitAssetsComponent(project: NexoraProject): EmittedFile[] {
     "idf_component_register(",
     '    SRCS "nexora_assets.c"',
     '    INCLUDE_DIRS "include"',
-    "    REQUIRES lvgl",
     ")",
     "",
   ].join("\n");
@@ -75,7 +74,8 @@ export function emitAssetsComponent(project: NexoraProject): EmittedFile[] {
   sb.line("");
   sb.line("const nexora_asset_desc_t *nexora_assets_find(const char *asset_id) {");
   sb.line("    if (asset_id == NULL) return NULL;");
-  sb.line("    for (size_t i = 0; i < NEXORA_ASSET_COUNT; ++i) {");
+  sb.line("    const size_t count = NEXORA_ASSET_COUNT;");
+  sb.line("    for (size_t i = 0; i < count; ++i) {");
   sb.line("        if (strcmp(s_assets[i].id, asset_id) == 0) return &s_assets[i];");
   sb.line("    }");
   sb.line("    return NULL;");
@@ -112,7 +112,7 @@ export function emitDebugAgentComponent(
     "idf_component_register(",
     '    SRCS "nexora_debug_agent.c"',
     '    INCLUDE_DIRS "include"',
-    "    REQUIRES driver lvgl nexora_bsp nexora_ui nexora_logic",
+    "    REQUIRES driver nexora_bsp nexora_ui nexora_logic",
     ")",
     "",
   ].join("\n");

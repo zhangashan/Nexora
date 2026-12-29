@@ -1,4 +1,6 @@
 import type { NexoraProject } from "@nexora/core-model";
+import { emitComponentManifest } from "./toolchainLock.js";
+import { collectFontSizes } from "./uiEmitter.js";
 import { resolveTargetBackend } from "./stm32HalEmitter.js";
 import { escapeCString, MappedCodeBuilder, sanitizeCIdentifier, type EmittedFile } from "./utils.js";
 
@@ -19,6 +21,8 @@ export function emitTopLevelProjectFiles(project: NexoraProject): EmittedFile[] 
     'set(NEXORA_USER_SRC_DIR "${CMAKE_CURRENT_LIST_DIR}/../../user/src")',
     'file(GLOB NEXORA_USER_C_SRCS "${NEXORA_USER_SRC_DIR}/*.c" "${NEXORA_USER_SRC_DIR}/*.cpp")',
     "",
+    // 构建目录常不在 git 仓库内，显式给出版本避免 git describe 告警
+    `set(PROJECT_VER "${(project.generated?.firmwareVersion || "0.1.0").replace(/[^0-9A-Za-z._-]/g, "_").slice(0, 31)}")`,
     "include($ENV{IDF_PATH}/tools/cmake/project.cmake)",
     `project(${projectCName})`,
     "",
@@ -82,18 +86,29 @@ export function emitTopLevelProjectFiles(project: NexoraProject): EmittedFile[] 
     );
   }
 
+  sdkLines.push(
+    "CONFIG_LV_CONF_SKIP=y",
+    // LVGL 在主任务中运行，默认 3584 字节栈不够
+    "CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192",
+    "CONFIG_FREERTOS_HZ=1000"
+  );
+  for (const size of collectFontSizes(project)) sdkLines.push(`CONFIG_LV_FONT_MONTSERRAT_${size}=y`);
+
   const existingKeys = new Set(
     sdkLines.map((l) => l.split("=")[0].replace(/^#\s*/, "").replace(/\s+is not set$/, ""))
   );
   for (const [key, val] of Object.entries(board.sdkconfigOverrides)) {
     if (existingKeys.has(key)) continue;
+    if (!/^CONFIG_[A-Za-z0-9_]+$/.test(key)) continue;
+    // 色深由屏幕配置决定，避免模板遗留的覆盖项冲突
+    if (key.startsWith("CONFIG_LV_COLOR_DEPTH")) continue;
     // Prevent invalid PSRAM overrides on ESP32-C3 or Octal PSRAM on ESP32 Classic
     if (idfTarget === "esp32c3" && key.startsWith("CONFIG_SPIRAM")) continue;
     if (idfTarget === "esp32" && key === "CONFIG_SPIRAM_MODE_OCT") continue;
     if (typeof val === "boolean") {
       sdkLines.push(val ? `${key}=y` : `# ${key} is not set`);
     } else if (typeof val === "string") {
-      sdkLines.push(`${key}="${val}"`);
+      sdkLines.push(`${key}="${val.replace(/[\r\n"\\]/g, "")}"`);
     } else {
       sdkLines.push(`${key}=${val}`);
     }
@@ -112,12 +127,12 @@ export function emitTopLevelProjectFiles(project: NexoraProject): EmittedFile[] 
 
   // 4. generated/firmware/main/CMakeLists.txt
   const mainCmake = [
-    'file(GLOB NEXORA_USER_SOURCES "${CMAKE_SOURCE_DIR}/../../user/src/*.c" "${CMAKE_SOURCE_DIR}/../../user/src/*.cpp")',
+    'file(GLOB_RECURSE NEXORA_USER_SOURCES "${CMAKE_SOURCE_DIR}/../../user/src/*.c" "${CMAKE_SOURCE_DIR}/../../user/src/*.cpp")',
     "",
     "idf_component_register(",
     '    SRCS "app_main.c" ${NEXORA_USER_SOURCES}',
     '    INCLUDE_DIRS "." "${CMAKE_SOURCE_DIR}/../../user/include"',
-    "    REQUIRES nvs_flash freertos lvgl nexora_bsp nexora_ui nexora_logic nexora_assets nexora_debug_agent",
+    "    REQUIRES nvs_flash freertos nexora_rt nexora_bsp nexora_ui nexora_logic nexora_assets nexora_debug_agent",
     ")",
     "",
   ].join("\n");
@@ -130,6 +145,7 @@ export function emitTopLevelProjectFiles(project: NexoraProject): EmittedFile[] 
   ab.line('#include "esp_log.h"');
   ab.line('#include "nvs_flash.h"');
   ab.line('#include "lvgl.h"');
+  ab.line('#include "nexora_rt.h"');
   ab.line('#include "nexora_bsp.h"');
   ab.line('#include "nexora_assets.h"');
   ab.line('#include "nexora_ui.h"');
@@ -151,8 +167,10 @@ export function emitTopLevelProjectFiles(project: NexoraProject): EmittedFile[] 
   ab.line("    }");
   ab.line("    ESP_ERROR_CHECK(ret);");
   ab.line("");
-  ab.line(`    ESP_LOGI(TAG, "Booting Nexora project: ${escapeCString(project.meta.name)}");`);
+  ab.line(`    ESP_LOGI(TAG, "Booting Nexora project: %s", "${escapeCString(project.meta.name)}");`);
+  ab.line("    nexora_rt_init();");
   ab.line("    ESP_ERROR_CHECK(nexora_bsp_init());");
+  ab.line("    nexora_rt_lvgl_lock(-1);");
   ab.line("    nexora_assets_init();");
   ab.line("    nexora_ui_init();");
   ab.line("    nexora_logic_init();");
@@ -160,16 +178,23 @@ export function emitTopLevelProjectFiles(project: NexoraProject): EmittedFile[] 
   ab.line("");
   ab.line("    /* Call user extension hook defined in user/include/user_hooks.h */");
   ab.line("    nexora_user_on_boot();");
+  ab.line("    nexora_rt_lvgl_unlock();");
   ab.line("");
   ab.line("    while (1) {");
-  ab.line("        lv_timer_handler();");
+  ab.line("        nexora_rt_lvgl_lock(-1);");
+  ab.line("        nexora_logic_poll();");
+  ab.line("        uint32_t wait_ms = lv_timer_handler();");
   ab.line("        nexora_debug_agent_poll();");
-  ab.line("        vTaskDelay(pdMS_TO_TICKS(10));");
+  ab.line("        nexora_rt_lvgl_unlock();");
+  ab.line("        if (wait_ms < 2) wait_ms = 2;");
+  ab.line("        if (wait_ms > 10) wait_ms = 10;");
+  ab.line("        vTaskDelay(pdMS_TO_TICKS(wait_ms));");
   ab.line("    }");
   ab.line("}");
   const builtAppMain = ab.build();
 
   return [
+    emitComponentManifest("firmware/main", { idf: true }),
     {
       relativePath: "firmware/CMakeLists.txt",
       content: topCmake,

@@ -1,9 +1,27 @@
 import type { BusConfig, NexoraProject, PinAssignment, PinId } from "@nexora/core-model";
+import { emitComponentManifest, LOCKED_TOOLCHAIN } from "./toolchainLock.js";
 import {
+  toNumber,
+  escapeCString,
   MappedCodeBuilder,
   sanitizeCIdentifier,
   type EmittedFile,
 } from "./utils.js";
+
+export const DEFAULT_PWM_FREQ_HZ = 5000;
+export const DEFAULT_PWM_RESOLUTION_BITS = 10;
+
+/** PWM 频率与分辨率只来自硬件配置：PWM 总线 params 优先，其次外设 config。 */
+export function resolvePwmConfig(project: NexoraProject, pinId: string | undefined): { freqHz: number; resolutionBits: number } {
+  const bus = project.hardware.buses.find((b) => b.kind === "PWM" && b.pinIds.includes(pinId as PinId));
+  const per = project.hardware.peripherals.find((p) => p.pinIds[0] === pinId);
+  const freq = Math.round(toNumber(bus?.params.freqHz ?? per?.config.freqHz, DEFAULT_PWM_FREQ_HZ));
+  const bits = Math.round(toNumber(bus?.params.resolutionBits ?? per?.config.resolutionBits, DEFAULT_PWM_RESOLUTION_BITS));
+  return {
+    freqHz: Math.min(40000, Math.max(1, freq)),
+    resolutionBits: Math.min(14, Math.max(1, bits)),
+  };
+}
 
 interface ExtendedI2cDisplay {
   i2c?: {
@@ -112,7 +130,7 @@ export function emitBspComponent(project: NexoraProject): EmittedFile[] {
     "idf_component_register(",
     '    SRCS "nexora_bsp.c"',
     '    INCLUDE_DIRS "include"',
-    "    REQUIRES driver esp_lcd esp_timer lvgl",
+    "    REQUIRES driver esp_lcd esp_timer esp_adc",
     ")",
     "",
   ].join("\n");
@@ -131,9 +149,9 @@ export function emitBspComponent(project: NexoraProject): EmittedFile[] {
   hb.line('extern "C" {');
   hb.line("#endif");
   hb.line("");
-  hb.line(`#define NEXORA_TARGET_CHIP            "${project.hardware.board.chip}"`);
-  hb.line(`#define NEXORA_BOARD_NAME             "${project.hardware.board.boardName}"`);
-  hb.line(`#define NEXORA_DISP_DRIVER_IC         "${display.driverIc}"`);
+  hb.line(`#define NEXORA_TARGET_CHIP            "${escapeCString(project.hardware.board.chip)}"`);
+  hb.line(`#define NEXORA_BOARD_NAME             "${escapeCString(project.hardware.board.boardName)}"`);
+  hb.line(`#define NEXORA_DISP_DRIVER_IC         "${escapeCString(display.driverIc)}"`);
   if (isSsd1306) {
     hb.line("#define NEXORA_DISP_DRIVER_SSD1306    (1)");
     hb.line("#define NEXORA_DISP_MONOCHROME        (1)");
@@ -190,8 +208,8 @@ export function emitBspComponent(project: NexoraProject): EmittedFile[] {
   hb.line("");
 
   hb.line(`#define NEXORA_TOUCH_ENABLED          (${touch?.enabled ? 1 : 0})`);
-  hb.line(`#define NEXORA_TOUCH_CONTROLLER       "${touch?.controller ?? "none"}"`);
-  hb.line(`#define NEXORA_TOUCH_BUS_HOST         "${touchBus?.host ?? "NONE"}"`);
+  hb.line(`#define NEXORA_TOUCH_CONTROLLER       "${escapeCString(touch?.controller ?? "none")}"`);
+  hb.line(`#define NEXORA_TOUCH_BUS_HOST         "${escapeCString(touchBus?.host ?? "NONE")}"`);
   emitPinMacro("NEXORA_TOUCH_PIN_INT", touchInt);
   emitPinMacro("NEXORA_TOUCH_PIN_RST", touchRst);
   hb.line(`#define NEXORA_TOUCH_SWAP_XY          (${touch?.swapXY ? 1 : 0})`);
@@ -226,7 +244,10 @@ export function emitBspComponent(project: NexoraProject): EmittedFile[] {
   hb.line("esp_err_t nexora_bsp_gpio_write(int gpio_num, bool level);");
   hb.line("bool nexora_bsp_gpio_read(int gpio_num);");
   hb.line("esp_err_t nexora_bsp_pwm_set_duty(int gpio_num, uint32_t duty_percent);");
+  hb.line("esp_err_t nexora_bsp_pwm_set(int gpio_num, uint32_t freq_hz, uint32_t duty_permille);");
+  hb.line("esp_err_t nexora_bsp_pwm_set_ex(int gpio_num, uint32_t freq_hz, uint8_t bits, uint32_t duty_permille);");
   hb.line("int32_t nexora_bsp_adc_read(int gpio_num);");
+  hb.line("int32_t nexora_bsp_adc_read_mv(int gpio_num);");
   hb.line("");
   hb.line("#ifdef __cplusplus");
   hb.line("}");
@@ -255,19 +276,72 @@ export function emitBspComponent(project: NexoraProject): EmittedFile[] {
       sb.line('#include "esp_lcd_panel_vendor.h"');
     }
   }
+  sb.line('#include "driver/ledc.h"');
+  sb.line('#include "esp_adc/adc_oneshot.h"');
+  sb.line('#include "esp_adc/adc_cali.h"');
+  sb.line('#include "esp_adc/adc_cali_scheme.h"');
+  sb.line('#include "esp_heap_caps.h"');
+  sb.line('#include "esp_timer.h"');
   sb.line('#include "esp_log.h"');
   sb.line("#include <stdlib.h>");
+  sb.line("#include <string.h>");
   sb.line("");
   sb.line('static const char *TAG = "nexora_bsp";');
   sb.line("static esp_lcd_panel_handle_t s_panel_handle = NULL;");
   sb.line("static lv_display_t *s_lvgl_disp = NULL;");
   sb.line("");
-  sb.line("static void nexora_lvgl_flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t *px_map) {");
-  sb.line("    if (s_panel_handle != NULL) {");
-  sb.line("        esp_lcd_panel_draw_bitmap(s_panel_handle, area->x1, area->y1, area->x2 + 1, area->y2 + 1, px_map);");
-  sb.line("    }");
-  sb.line("    lv_display_flush_ready(disp);");
+  sb.line("static uint32_t nexora_lvgl_tick_ms(void) {");
+  sb.line("    return (uint32_t)(esp_timer_get_time() / 1000);");
   sb.line("}");
+  sb.line("");
+  sb.raw(isSsd1306 ? `
+#define NEXORA_I1_PALETTE_BYTES 8
+static uint8_t s_oled_buf[NEXORA_DISP_HOR_RES * NEXORA_DISP_VER_RES / 8];
+
+/* LVGL I1 为行优先、MSB 在前；SSD1306 为 8 行一页的列优先格式。 */
+static void nexora_lvgl_flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t *px_map) {
+    (void)area;
+    px_map += NEXORA_I1_PALETTE_BYTES;
+    memset(s_oled_buf, 0, sizeof(s_oled_buf));
+    for (int y = 0; y < NEXORA_DISP_VER_RES; y++) {
+        for (int x = 0; x < NEXORA_DISP_HOR_RES; x++) {
+            if (px_map[(NEXORA_DISP_HOR_RES / 8) * y + (x / 8)] & (0x80 >> (x % 8))) {
+                s_oled_buf[NEXORA_DISP_HOR_RES * (y / 8) + x] |= (uint8_t)(1 << (y % 8));
+            }
+        }
+    }
+    esp_lcd_panel_draw_bitmap(s_panel_handle, 0, 0, NEXORA_DISP_HOR_RES, NEXORA_DISP_VER_RES, s_oled_buf);
+    lv_display_flush_ready(disp);
+}
+` : `
+static bool nexora_lvgl_flush_done(esp_lcd_panel_io_handle_t io, esp_lcd_panel_io_event_data_t *edata, void *ctx) {
+    (void)io;
+    (void)edata;
+    lv_display_flush_ready((lv_display_t *)ctx);
+    return false;
+}
+
+static void nexora_lvgl_flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t *px_map) {
+    uint32_t pixels = (uint32_t)(area->x2 - area->x1 + 1) * (uint32_t)(area->y2 - area->y1 + 1);
+#if NEXORA_DISP_COLOR_DEPTH == 16
+#if NEXORA_DISP_SWAP_BYTES
+    lv_draw_rgb565_swap(px_map, pixels);
+#else
+    (void)pixels;
+#endif
+#else
+    /* LVGL RGB888 内存序为 B,G,R，面板要求 R,G,B */
+    for (uint32_t i = 0; i < pixels; i++) {
+        uint8_t b = px_map[i * 3];
+        px_map[i * 3] = px_map[i * 3 + 2];
+        px_map[i * 3 + 2] = b;
+    }
+#endif
+    if (esp_lcd_panel_draw_bitmap(s_panel_handle, area->x1, area->y1, area->x2 + 1, area->y2 + 1, px_map) != ESP_OK) {
+        lv_display_flush_ready(disp);
+    }
+}
+`);
   sb.line("");
 
   if (isSsd1306) {
@@ -294,9 +368,11 @@ export function emitBspComponent(project: NexoraProject): EmittedFile[] {
     sb.line("    };");
     sb.line("    ESP_ERROR_CHECK(esp_lcd_new_panel_io_i2c(i2c_bus, &io_config, &io_handle));");
     sb.line("");
+    sb.line("    esp_lcd_panel_ssd1306_config_t ssd1306_config = { .height = NEXORA_DISP_VER_RES };");
     sb.line("    esp_lcd_panel_dev_config_t panel_config = {");
     sb.line("        .reset_gpio_num = NEXORA_DISP_PIN_RST,");
     sb.line("        .bits_per_pixel = 1,");
+    sb.line("        .vendor_config = &ssd1306_config,");
     sb.line("    };");
     sb.line("    ESP_ERROR_CHECK(esp_lcd_new_panel_ssd1306(io_handle, &panel_config, &s_panel_handle));");
     sb.line("    ESP_ERROR_CHECK(esp_lcd_panel_reset(s_panel_handle));");
@@ -307,7 +383,8 @@ export function emitBspComponent(project: NexoraProject): EmittedFile[] {
     sb.line("    s_lvgl_disp = lv_display_create(NEXORA_DISP_HOR_RES, NEXORA_DISP_VER_RES);");
     sb.line("    lv_display_set_color_format(s_lvgl_disp, LV_COLOR_FORMAT_I1);");
     sb.line("    size_t buf_bytes = (NEXORA_DISP_HOR_RES * NEXORA_DISP_VER_RES) / 8 + 8;");
-    sb.line("    void *buf1 = calloc(1, buf_bytes);");
+    sb.line("    void *buf1 = heap_caps_calloc(1, buf_bytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);");
+    sb.line("    if (buf1 == NULL) return ESP_ERR_NO_MEM;");
     sb.line("    lv_display_set_buffers(s_lvgl_disp, buf1, NULL, buf_bytes, LV_DISPLAY_RENDER_MODE_FULL);");
     sb.line("    lv_display_set_flush_cb(s_lvgl_disp, nexora_lvgl_flush_cb);");
     sb.line('    ESP_LOGI(TAG, "SSD1306 I2C OLED ready: %dx%d @ 0x%02X (%d Hz)", NEXORA_DISP_HOR_RES, NEXORA_DISP_VER_RES, NEXORA_DISP_I2C_ADDR, NEXORA_DISP_I2C_FREQ_HZ);');
@@ -346,7 +423,7 @@ export function emitBspComponent(project: NexoraProject): EmittedFile[] {
     sb.line("    esp_lcd_panel_dev_config_t panel_config = {");
     sb.line("        .reset_gpio_num = NEXORA_DISP_PIN_RST,");
     sb.line("        .rgb_ele_order = NEXORA_DISP_COLOR_ORDER_BGR ? LCD_RGB_ELEMENT_ORDER_BGR : LCD_RGB_ELEMENT_ORDER_RGB,");
-    sb.line("        .bits_per_pixel = NEXORA_DISP_COLOR_DEPTH,");
+    sb.line("        .bits_per_pixel = NEXORA_DISP_COLOR_DEPTH == 24 ? 18 : 16,");
     sb.line("    };");
     sb.line(`    ESP_ERROR_CHECK(${panelCreateFn}(io_handle, &panel_config, &s_panel_handle));`);
     sb.line("    ESP_ERROR_CHECK(esp_lcd_panel_reset(s_panel_handle));");
@@ -363,21 +440,27 @@ export function emitBspComponent(project: NexoraProject): EmittedFile[] {
     sb.line("#endif");
     sb.line("    ESP_ERROR_CHECK(esp_lcd_panel_disp_on_off(s_panel_handle, true));");
     sb.line("");
-    sb.line("    if (NEXORA_DISP_PIN_BL >= 0) {");
-    sb.line("        gpio_config_t bl_cfg = {");
-    sb.line("            .pin_bit_mask = (1ULL << NEXORA_DISP_PIN_BL),");
-    sb.line("            .mode = GPIO_MODE_OUTPUT,");
-    sb.line("        };");
-    sb.line("        gpio_config(&bl_cfg);");
-    sb.line("        gpio_set_level(NEXORA_DISP_PIN_BL, 1);");
-    sb.line("    }");
-    sb.line("");
-    sb.line("    s_lvgl_disp = lv_display_create(NEXORA_DISP_HOR_RES, NEXORA_DISP_VER_RES);");
-    sb.line("    size_t buf_bytes = NEXORA_DISP_HOR_RES * NEXORA_DISP_BUFFER_LINES * (NEXORA_DISP_COLOR_DEPTH / 8);");
-    sb.line("    void *buf1 = calloc(1, buf_bytes);");
-    sb.line("    void *buf2 = NEXORA_DISP_DOUBLE_BUFFER ? calloc(1, buf_bytes) : NULL;");
-    sb.line("    lv_display_set_buffers(s_lvgl_disp, buf1, buf2, buf_bytes, LV_DISPLAY_RENDER_MODE_PARTIAL);");
-    sb.line("    lv_display_set_flush_cb(s_lvgl_disp, nexora_lvgl_flush_cb);");
+  sb.raw(`#if NEXORA_DISP_PIN_BL >= 0
+    gpio_config_t bl_cfg = {
+        .pin_bit_mask = (1ULL << NEXORA_DISP_PIN_BL),
+        .mode = GPIO_MODE_OUTPUT,
+    };
+    ESP_ERROR_CHECK(gpio_config(&bl_cfg));
+    gpio_set_level(NEXORA_DISP_PIN_BL, 1);
+#endif
+
+    s_lvgl_disp = lv_display_create(NEXORA_DISP_HOR_RES, NEXORA_DISP_VER_RES);
+    if (s_lvgl_disp == NULL) return ESP_ERR_NO_MEM;
+    lv_display_set_color_format(s_lvgl_disp, NEXORA_DISP_COLOR_DEPTH == 24 ? LV_COLOR_FORMAT_RGB888 : LV_COLOR_FORMAT_RGB565);
+    size_t buf_bytes = NEXORA_DISP_HOR_RES * NEXORA_DISP_BUFFER_LINES * (NEXORA_DISP_COLOR_DEPTH / 8);
+    void *buf1 = spi_bus_dma_memory_alloc(NEXORA_DISP_SPI_HOST, buf_bytes, 0);
+    void *buf2 = NEXORA_DISP_DOUBLE_BUFFER ? spi_bus_dma_memory_alloc(NEXORA_DISP_SPI_HOST, buf_bytes, 0) : NULL;
+    if (buf1 == NULL || (NEXORA_DISP_DOUBLE_BUFFER && buf2 == NULL)) return ESP_ERR_NO_MEM;
+    lv_display_set_buffers(s_lvgl_disp, buf1, buf2, buf_bytes, LV_DISPLAY_RENDER_MODE_PARTIAL);
+    lv_display_set_flush_cb(s_lvgl_disp, nexora_lvgl_flush_cb);
+    const esp_lcd_panel_io_callbacks_t cbs = { .on_color_trans_done = nexora_lvgl_flush_done };
+    ESP_ERROR_CHECK(esp_lcd_panel_io_register_event_callbacks(io_handle, &cbs, s_lvgl_disp));
+`);
     sb.line('    ESP_LOGI(TAG, "%s SPI display ready: %dx%d @ %d Hz", NEXORA_DISP_DRIVER_IC, NEXORA_DISP_HOR_RES, NEXORA_DISP_VER_RES, NEXORA_DISP_SPI_FREQ_HZ);');
     sb.line("    return ESP_OK;");
     sb.line("}");
@@ -388,6 +471,10 @@ export function emitBspComponent(project: NexoraProject): EmittedFile[] {
   for (const periph of peripherals) {
     const baseMacro = `NEXORA_PERIPH_${sanitizeCIdentifier(periph.id).toUpperCase()}`;
     const primaryPin = findPin(project, periph.pinIds[0]);
+    // 无引脚或挂在总线/ADC 上的外设不按 GPIO 初始化
+    if (!primaryPin || ["i2c", "spi", "uart", "adc", "special"].includes(primaryPin.mode)) continue;
+    const activeHigh = periph.config.activeHigh !== false;
+    const initialLevel = (periph.config.defaultState === true) === activeHigh ? 1 : 0;
     sb.block(
       {
         peripheralId: periph.id,
@@ -395,27 +482,39 @@ export function emitBspComponent(project: NexoraProject): EmittedFile[] {
         gpio: primaryPin?.gpio,
       },
       () => {
-        sb.line(`    if (${baseMacro}_GPIO >= 0) {`);
+        sb.line("    {");
         sb.line("        gpio_config_t io_cfg = {");
         sb.line(`            .pin_bit_mask = (1ULL << ${baseMacro}_GPIO),`);
         const isInput = periph.kind === "gpio_input" || primaryPin?.mode === "input";
-        sb.line(`            .mode = ${isInput ? "GPIO_MODE_INPUT" : "GPIO_MODE_OUTPUT"},`);
+        sb.line(`            .mode = ${isInput ? "GPIO_MODE_INPUT" : "GPIO_MODE_INPUT_OUTPUT"},`);
         sb.line(`            .pull_up_en = ${primaryPin?.pull === "up" ? "GPIO_PULLUP_ENABLE" : "GPIO_PULLUP_DISABLE"},`);
         sb.line(`            .pull_down_en = ${primaryPin?.pull === "down" ? "GPIO_PULLDOWN_ENABLE" : "GPIO_PULLDOWN_DISABLE"},`);
         sb.line("        };");
-        sb.line("        ESP_ERROR_CHECK(gpio_config(&io_cfg));");
         if (!isInput) {
-          sb.line(`        gpio_set_level(${baseMacro}_GPIO, 0);`);
+          sb.line(`        gpio_set_level(${baseMacro}_GPIO, ${initialLevel});`);
         }
+        sb.line("        ESP_ERROR_CHECK(gpio_config(&io_cfg));");
         sb.line("    }");
       }
     );
+  }
+  const owned = new Set(peripherals.map((p) => p.pinIds[0]));
+  for (const pin of project.hardware.pins) {
+    if (owned.has(pin.id) || pin.ownerKind === "display" || pin.ownerKind === "bus") continue;
+    if (!["input", "output", "input_output"].includes(pin.mode)) continue;
+    sb.block({ pinId: pin.id, gpio: pin.gpio }, () => {
+      sb.line(`    {`);
+      sb.line(`        gpio_config_t io_cfg = { .pin_bit_mask = (1ULL << ${pin.gpio}), .mode = ${pin.mode === "input" ? "GPIO_MODE_INPUT" : "GPIO_MODE_INPUT_OUTPUT"}, .pull_up_en = ${pin.pull === "up" ? "GPIO_PULLUP_ENABLE" : "GPIO_PULLUP_DISABLE"}, .pull_down_en = ${pin.pull === "down" ? "GPIO_PULLDOWN_ENABLE" : "GPIO_PULLDOWN_DISABLE"} };`);
+      sb.line("        ESP_ERROR_CHECK(gpio_config(&io_cfg));");
+      sb.line("    }");
+    });
   }
   sb.line("    return ESP_OK;");
   sb.line("}");
   sb.line("");
   sb.line("esp_err_t nexora_bsp_init(void) {");
   sb.line("    lv_init();");
+  sb.line("    lv_tick_set_cb(nexora_lvgl_tick_ms);");
   if (isSsd1306) {
     sb.line("    ESP_ERROR_CHECK(nexora_bsp_init_display_i2c_ssd1306());");
   } else {
@@ -432,35 +531,141 @@ export function emitBspComponent(project: NexoraProject): EmittedFile[] {
   sb.line("    return s_lvgl_disp;");
   sb.line("}");
   sb.line("");
-  sb.line("void nexora_bsp_set_backlight(bool on) {");
-  sb.line("    if (NEXORA_DISP_PIN_BL >= 0) {");
-  sb.line("        gpio_set_level(NEXORA_DISP_PIN_BL, on ? 1 : 0);");
-  sb.line("    }");
-  sb.line("}");
-  sb.line("");
-  sb.line("esp_err_t nexora_bsp_gpio_write(int gpio_num, bool level) {");
-  sb.line("    if (gpio_num < 0) return ESP_ERR_INVALID_ARG;");
-  sb.line("    return gpio_set_level((gpio_num_t)gpio_num, level ? 1 : 0);");
-  sb.line("}");
-  sb.line("");
-  sb.line("bool nexora_bsp_gpio_read(int gpio_num) {");
-  sb.line("    if (gpio_num < 0) return false;");
-  sb.line("    return gpio_get_level((gpio_num_t)gpio_num) != 0;");
-  sb.line("}");
-  sb.line("");
-  sb.line("esp_err_t nexora_bsp_pwm_set_duty(int gpio_num, uint32_t duty_percent) {");
-  sb.line("    if (gpio_num < 0 || duty_percent > 100) return ESP_ERR_INVALID_ARG;");
-  sb.line("    return gpio_set_level((gpio_num_t)gpio_num, duty_percent > 0 ? 1 : 0);");
-  sb.line("}");
-  sb.line("");
-  sb.line("int32_t nexora_bsp_adc_read(int gpio_num) {");
-  sb.line("    (void)gpio_num;");
-  sb.line("    return 0;");
-  sb.line("}");
+  sb.raw(`void nexora_bsp_set_backlight(bool on) {
+#if NEXORA_DISP_PIN_BL >= 0
+    gpio_set_level(NEXORA_DISP_PIN_BL, on ? 1 : 0);
+#else
+    (void)on;
+#endif
+}
+
+esp_err_t nexora_bsp_gpio_write(int gpio_num, bool level) {
+    if (gpio_num < 0) return ESP_ERR_INVALID_ARG;
+    return gpio_set_level((gpio_num_t)gpio_num, level ? 1 : 0);
+}
+
+bool nexora_bsp_gpio_read(int gpio_num) {
+    if (gpio_num < 0) return false;
+    return gpio_get_level((gpio_num_t)gpio_num) != 0;
+}
+
+/* LEDC：首次使用时分配通道；相同频率共用定时器。 */
+#define NEXORA_PWM_MAX 6
+static struct { int gpio; uint32_t freq; uint8_t bits; int timer; } s_pwm[NEXORA_PWM_MAX];
+static uint8_t s_pwm_timer_bits[LEDC_TIMER_MAX];
+static int s_pwm_count;
+static uint32_t s_pwm_timer_freq[LEDC_TIMER_MAX];
+static int s_pwm_timer_count;
+
+esp_err_t nexora_bsp_pwm_set_ex(int gpio_num, uint32_t freq_hz, uint8_t bits, uint32_t duty_permille) {
+    if (gpio_num < 0 || freq_hz == 0 || bits == 0 || bits > 14 || duty_permille > 1000) return ESP_ERR_INVALID_ARG;
+    int ch = -1;
+    for (int i = 0; i < s_pwm_count; i++) {
+        if (s_pwm[i].gpio == gpio_num) { ch = i; break; }
+    }
+    uint32_t duty = duty_permille * (1u << bits) / 1000;
+    if (ch < 0 || s_pwm[ch].freq != freq_hz || s_pwm[ch].bits != bits) {
+        if (ch < 0 && s_pwm_count >= NEXORA_PWM_MAX) return ESP_ERR_NO_MEM;
+        int t = -1;
+        for (int i = 0; i < s_pwm_timer_count; i++) {
+            if (s_pwm_timer_freq[i] == freq_hz && s_pwm_timer_bits[i] == bits) { t = i; break; }
+        }
+        if (t < 0) {
+            if (s_pwm_timer_count >= LEDC_TIMER_MAX) return ESP_ERR_NO_MEM;
+            t = s_pwm_timer_count;
+            ledc_timer_config_t tcfg = {
+                .speed_mode = LEDC_LOW_SPEED_MODE,
+                .duty_resolution = (ledc_timer_bit_t)bits,
+                .timer_num = (ledc_timer_t)t,
+                .freq_hz = freq_hz,
+                .clk_cfg = LEDC_AUTO_CLK,
+            };
+            esp_err_t err = ledc_timer_config(&tcfg);
+            if (err != ESP_OK) return err;
+            s_pwm_timer_bits[s_pwm_timer_count] = bits;
+            s_pwm_timer_freq[s_pwm_timer_count++] = freq_hz;
+        }
+        int idx = ch < 0 ? s_pwm_count : ch;
+        ledc_channel_config_t ccfg = {
+            .gpio_num = gpio_num,
+            .speed_mode = LEDC_LOW_SPEED_MODE,
+            .channel = (ledc_channel_t)idx,
+            .timer_sel = (ledc_timer_t)t,
+            .duty = duty,
+            .hpoint = 0,
+        };
+        esp_err_t err = ledc_channel_config(&ccfg);
+        if (err != ESP_OK) return err;
+        s_pwm[idx].gpio = gpio_num;
+        s_pwm[idx].freq = freq_hz;
+        s_pwm[idx].bits = bits;
+        s_pwm[idx].timer = t;
+        if (ch < 0) s_pwm_count++;
+        return ESP_OK;
+    }
+    esp_err_t err = ledc_set_duty(LEDC_LOW_SPEED_MODE, (ledc_channel_t)ch, duty);
+    return err == ESP_OK ? ledc_update_duty(LEDC_LOW_SPEED_MODE, (ledc_channel_t)ch) : err;
+}
+
+esp_err_t nexora_bsp_pwm_set(int gpio_num, uint32_t freq_hz, uint32_t duty_permille) {
+    return nexora_bsp_pwm_set_ex(gpio_num, freq_hz, 10, duty_permille);
+}
+
+esp_err_t nexora_bsp_pwm_set_duty(int gpio_num, uint32_t duty_percent) {
+    if (duty_percent > 100) return ESP_ERR_INVALID_ARG;
+    return nexora_bsp_pwm_set(gpio_num, 5000, duty_percent * 10);
+}
+
+static adc_oneshot_unit_handle_t s_adc[2];
+
+/* 返回 ADC 原始值；失败返回 -1。 */
+int32_t nexora_bsp_adc_read(int gpio_num) {
+    adc_unit_t unit;
+    adc_channel_t chan;
+    if (gpio_num < 0 || adc_oneshot_io_to_channel(gpio_num, &unit, &chan) != ESP_OK || unit > 1) return -1;
+    if (s_adc[unit] == NULL) {
+        adc_oneshot_unit_init_cfg_t ucfg = { .unit_id = unit };
+        if (adc_oneshot_new_unit(&ucfg, &s_adc[unit]) != ESP_OK) return -1;
+    }
+    adc_oneshot_chan_cfg_t ccfg = { .atten = ADC_ATTEN_DB_12, .bitwidth = ADC_BITWIDTH_DEFAULT };
+    if (adc_oneshot_config_channel(s_adc[unit], chan, &ccfg) != ESP_OK) return -1;
+    int raw = 0;
+    return adc_oneshot_read(s_adc[unit], chan, &raw) == ESP_OK ? raw : -1;
+}
+
+static adc_cali_handle_t s_adc_cali[2];
+
+/* 返回校准后的毫伏值；失败或芯片无校准数据时返回 -1。 */
+int32_t nexora_bsp_adc_read_mv(int gpio_num) {
+    int32_t raw = nexora_bsp_adc_read(gpio_num);
+    adc_unit_t unit;
+    adc_channel_t chan;
+    if (raw < 0 || adc_oneshot_io_to_channel(gpio_num, &unit, &chan) != ESP_OK) return -1;
+    if (s_adc_cali[unit] == NULL) {
+#if ADC_CALI_SCHEME_CURVE_FITTING_SUPPORTED
+        adc_cali_curve_fitting_config_t cfg = { .unit_id = unit, .chan = chan, .atten = ADC_ATTEN_DB_12, .bitwidth = ADC_BITWIDTH_DEFAULT };
+        if (adc_cali_create_scheme_curve_fitting(&cfg, &s_adc_cali[unit]) != ESP_OK) return -1;
+#elif ADC_CALI_SCHEME_LINE_FITTING_SUPPORTED
+        adc_cali_line_fitting_config_t cfg = { .unit_id = unit, .atten = ADC_ATTEN_DB_12, .bitwidth = ADC_BITWIDTH_DEFAULT };
+        if (adc_cali_create_scheme_line_fitting(&cfg, &s_adc_cali[unit]) != ESP_OK) return -1;
+#else
+        return -1;
+#endif
+    }
+    int mv = 0;
+    return adc_cali_raw_to_voltage(s_adc_cali[unit], raw, &mv) == ESP_OK ? mv : -1;
+}
+`);
 
   const builtSrc = sb.build();
 
+  const extraDeps = isIli9341
+    ? [LOCKED_TOOLCHAIN.displayDrivers.ILI9341]
+    : isSt7796
+      ? [LOCKED_TOOLCHAIN.displayDrivers.ST7796]
+      : [];
   return [
+    emitComponentManifest("firmware/components/nexora_bsp", { extra: extraDeps }),
     {
       relativePath: "firmware/components/nexora_bsp/CMakeLists.txt",
       content: cmakeContent,

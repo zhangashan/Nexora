@@ -78,7 +78,7 @@ describe("@nexora/codegen-espidf", () => {
     const logicSrc = await readGen("firmware/components/nexora_logic/nexora_logic.c");
     expect(logicSrc).toContain("bool g_motor_running = false;");
     expect(logicSrc).toContain("int32_t g_motor_speed = 1200;");
-    expect(logicSrc).toContain("g_motor_running = !g_motor_running;");
+    expect(logicSrc).toContain("g_motor_running = (!g_motor_running);");
     expect(logicSrc).toContain("nexora_bsp_gpio_write(NEXORA_PERIPH_PERIPH_MOTOR_CTRL_GPIO, g_motor_running);");
     expect(logicSrc).toContain("/* @nexora-map ir=ir_stmt_toggle_motor block=blk_toggle_motor_var */");
 

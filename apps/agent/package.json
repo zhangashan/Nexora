@@ -1,0 +1,23 @@
+{
+  "name": "@nexora/agent",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "浏览器模式本地服务进程（占位）",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@nexora/contracts": "workspace:*",
+    "@nexora/host-service": "workspace:*",
+    "@nexora/local-agent": "workspace:*"
+  }
+}

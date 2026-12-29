@@ -1,0 +1,23 @@
+@import "../../css/colors.css";
+@import "../../css/units.css";
+
+.bar { display: flex; align-items: center; gap: 6px; }
+.button { position: relative; overflow: hidden; height: 28px; padding: 0 12px; border: 1px solid $ui-white-transparent; border-radius: $form-radius; background: $ui-white-transparent; color: $ui-white; font: inherit; cursor: pointer; white-space: nowrap; }
+.button:hover:not(:disabled) { background: $looks-secondary-dark; }
+.button:disabled { opacity: .45; cursor: default; }
+.progress { position: absolute; top: 0; bottom: 0; left: 0; background: rgba(255, 255, 255, .3); transition: width .2s; }
+.label { position: relative; }
+.status { display: flex; align-items: center; gap: 5px; max-width: 180px; padding: 4px; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: #c8c8d0; }
+.running .dot { background: #ffbf00; }
+.success .dot { background: #4cbf56; }
+.failed .dot { background: #ff661a; }
+.badge { margin-left: 4px; padding: 1px 6px; border-radius: 8px; background: #ffbf00; color: #3d2e00; font-size: 11px; }
+
+.settings h3 { margin-top: 0; }
+.settings h4 { margin: 16px 0 8px; }
+.settings dl { display: grid; grid-template-columns: 120px 1fr; gap: 6px; margin: 0; }
+.settings dt { font-weight: bold; }
+.settings dd { margin: 0; }
+.hint { opacity: .7; }

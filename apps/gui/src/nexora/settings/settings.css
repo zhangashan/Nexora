@@ -1,0 +1,7 @@
+@import "../../css/colors.css";
+.body { display: flex; width: 860px; max-width: 90vw; height: 560px; max-height: 70vh; color: $text-primary; font-size: 14px; }
+.nav { width: 140px; flex-shrink: 0; background: $ui-primary; padding: 8px 0; }
+.item { display: block; width: 100%; padding: 10px 16px; border: 0; background: transparent; color: $text-primary; text-align: left; cursor: pointer; font-size: 13px; }
+.item-on { background: $ui-white; color: $looks-secondary; font-weight: bold; }
+.content { flex: 1; padding: 20px; overflow: auto; }
+.modal { width: fit-content; background: $ui-white; }

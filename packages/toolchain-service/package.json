@@ -16,7 +16,8 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@nexora/core-model": "workspace:*"
+    "@nexora/core-model": "workspace:*",
+    "@nexora/device-service": "workspace:*"
   },
   "devDependencies": {
     "typescript": "^5.8.3"

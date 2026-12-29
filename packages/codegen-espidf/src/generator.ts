@@ -13,6 +13,9 @@ import {
 import { emitAssetsComponent, emitDebugAgentComponent } from "./assetsAndDebugEmitter.js";
 import { emitBspComponent } from "./bspEmitter.js";
 import { emitLogicComponent } from "./logicEmitter.js";
+import { importLegacyIr } from "./legacyImport.js";
+import { normalizeProjectForCodegen } from "./normalize.js";
+import { emitRuntimeComponent } from "./runtimeSources.js";
 import { emitTopLevelProjectFiles } from "./projectFilesEmitter.js";
 import { emitStm32HalSkeleton, resolveTargetBackend, type TargetBackendInfo } from "./stm32HalEmitter.js";
 import { emitUiComponent } from "./uiEmitter.js";
@@ -72,29 +75,68 @@ export interface PlannedEspIdfOutput {
   backendDiagnostics: ProjectDiagnostic[];
 }
 
+function collectGapWarnings(project: NexoraProject): ProjectDiagnostic[] {
+  const out: ProjectDiagnostic[] = [];
+  const texts = JSON.stringify([project.ui.pages.map((p) => p.widgets.map((w) => w.props)), project.logic.ir.nodes.map((n) => n.params)]);
+  if (/[\u3400-\u9fff]/.test(texts)) {
+    out.push({ code: "CODEGEN_CJK_FONT_MISSING", severity: "warning", message: "界面含中文，但生成器尚未嵌入中文字体子集，真机上中文无法显示", path: "ui" });
+  }
+  if (project.hardware.display.touch?.enabled) {
+    out.push({ code: "CODEGEN_TOUCH_DRIVER_MISSING", severity: "warning", message: "已启用触摸，但生成器尚未生成触摸驱动与 LVGL 输入设备", path: "hardware.display.touch" });
+  }
+  if (project.assets.entries.length) {
+    out.push({ code: "CODEGEN_ASSETS_NOT_EMBEDDED", severity: "warning", message: "资源目前只生成描述表，尚未嵌入图片或字体数据", path: "assets" });
+  }
+  const ic = project.hardware.display.driverIc.trim().toUpperCase();
+  if (!["ST7789", "ILI9341", "ST7796", "SSD1306"].includes(ic)) {
+    out.push({ code: "CODEGEN_UNKNOWN_DISPLAY_DRIVER", severity: "warning", message: `未知屏幕驱动 ${ic}，已按 ST7789 生成`, path: "hardware.display.driverIc" });
+  }
+  return out;
+}
+
+export interface CodegenOptions {
+  /**
+   * 过渡开关：生成前先执行 importLegacyIr。示例项目仍是旧 IR 且尚无导入器，故默认开启；
+   * 设为 false 后旧 op 一律按未知操作报错。
+   */
+  legacyImport?: boolean;
+}
+
 export function planEspIdfProjectFiles(
-  project: NexoraProject,
-  nowIso: string = new Date().toISOString()
+  input: NexoraProject,
+  nowIso: string = new Date().toISOString(),
+  options: CodegenOptions = {}
 ): PlannedEspIdfOutput {
-  const projectModelHash = computeProjectModelHash(project);
+  const projectModelHash = computeProjectModelHash(input);
+  const imported = options.legacyImport === false ? { project: input, mapped: [] } : importLegacyIr(input);
+  const { project, diagnostics: backendDiagnostics } = normalizeProjectForCodegen(imported.project);
+  if (imported.mapped.length) {
+    backendDiagnostics.push({
+      code: "CODEGEN_LEGACY_IR_IMPORTED",
+      severity: "info",
+      message: `${imported.mapped.length} 个旧版 IR 节点已在导入时映射为新操作：${[...new Set(imported.mapped.map((m) => m.from === m.to ? m.from + "（参数）" : m.from + "→" + m.to))].join("、")}`,
+      path: "logic.ir",
+    });
+  }
   const backend = resolveTargetBackend(project.hardware.board.chip);
-  const backendDiagnostics: ProjectDiagnostic[] = [];
 
   let files: EmittedFile[];
   if (backend.kind === "espidf") {
     files = [
       ...emitTopLevelProjectFiles(project),
+      ...emitRuntimeComponent(),
       ...emitBspComponent(project),
       ...emitUiComponent(project),
-      ...emitLogicComponent(project),
+      ...emitLogicComponent(project, backendDiagnostics),
       ...emitAssetsComponent(project),
       ...emitDebugAgentComponent(project, projectModelHash),
     ];
+    backendDiagnostics.push(...collectGapWarnings(project));
   } else {
     files = [
       ...emitStm32HalSkeleton(project),
       ...emitUiComponent(project),
-      ...emitLogicComponent(project),
+      ...emitLogicComponent(project, backendDiagnostics),
       ...emitAssetsComponent(project),
     ];
     backendDiagnostics.push({
@@ -144,6 +186,7 @@ export function planEspIdfProjectFiles(
 }
 
 export class DefaultEspIdfCodeGenerator implements EspIdfCodeGenerator {
+  constructor(private readonly options: CodegenOptions = {}) {}
   async generateProject(
     project: NexoraProject,
     projectDir: string
@@ -183,7 +226,7 @@ export class DefaultEspIdfCodeGenerator implements EspIdfCodeGenerator {
       }
     }
 
-    const planned = planEspIdfProjectFiles(project);
+    const planned = planEspIdfProjectFiles(project, undefined, this.options);
     const newPathSet = new Set(planned.files.map((f) => f.relativePath));
 
     for (const oldRel of previousPaths) {
@@ -203,7 +246,15 @@ export class DefaultEspIdfCodeGenerator implements EspIdfCodeGenerator {
       const parts = f.relativePath.split("/").filter(Boolean);
       const absPath = path.join(generatedDir, ...parts);
       await mkdir(path.dirname(absPath), { recursive: true });
-      await writeFile(absPath, f.content, "utf8");
+      // 内容未变不重写，保留增量编译
+      const prev = (await pathExists(absPath)) ? await readFile(absPath, "utf8") : null;
+      if (prev !== f.content) {
+        // 已存在的 sdkconfig 会盖过新的 sdkconfig.defaults
+        if (prev !== null && f.relativePath === "firmware/sdkconfig.defaults") {
+          await rm(path.join(path.dirname(absPath), "sdkconfig"), { force: true });
+        }
+        await writeFile(absPath, f.content, "utf8");
+      }
       filesWritten.push(`generated/${f.relativePath}`);
     }
 
@@ -224,6 +275,6 @@ export class DefaultEspIdfCodeGenerator implements EspIdfCodeGenerator {
   }
 }
 
-export function createEspIdfCodeGenerator(): DefaultEspIdfCodeGenerator {
-  return new DefaultEspIdfCodeGenerator();
+export function createEspIdfCodeGenerator(options?: CodegenOptions): DefaultEspIdfCodeGenerator {
+  return new DefaultEspIdfCodeGenerator(options);
 }

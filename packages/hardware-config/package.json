@@ -10,8 +10,7 @@
     ".": {
       "types": "./src/index.ts",
       "default": "./src/index.ts"
-    },
-    "./vue": "./src/components/HardwareConfigPanel.vue"
+    }
   },
   "scripts": {
     "typecheck": "tsc --noEmit"

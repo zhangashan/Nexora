@@ -1,5 +1,3 @@
-import { readFileSync, existsSync } from "node:fs";
-import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   AiSessionManager,
@@ -8,7 +6,7 @@ import {
   renderInlineMarkdownToHtml,
 } from "../src/index.js";
 
-describe("Per-project multi-session persistence, markdown renderer & Vue SFC exports", () => {
+describe("Per-project multi-session persistence, markdown renderer", () => {
   it("isolates chat sessions per project and scrubs plaintext API keys on save", async () => {
     const storage = new InMemorySessionStorage();
     const mgr = new AiSessionManager(storage);
@@ -62,26 +60,5 @@ describe("Per-project multi-session persistence, markdown renderer & Vue SFC exp
     expect(html).toContain('<code class="nexora-inline-code">code</code>');
     expect(html).not.toContain("<script>");
     expect(html).toContain("&lt;script&gt;");
-  });
-
-  it("exports AiChatPanel.vue and AiProviderSettings.vue with valid Vue 3 script setup SFCs", () => {
-    const chatPath = resolve(import.meta.dirname, "../src/components/AiChatPanel.vue");
-    const settingsPath = resolve(import.meta.dirname, "../src/components/AiProviderSettings.vue");
-
-    expect(existsSync(chatPath)).toBe(true);
-    expect(existsSync(settingsPath)).toBe(true);
-
-    const chatSrc = readFileSync(chatPath, "utf-8");
-    const settingsSrc = readFileSync(settingsPath, "utf-8");
-
-    expect(chatSrc).toContain('<script setup lang="ts">');
-    expect(chatSrc).toContain("apply-patch");
-    expect(chatSrc).toContain("generated/");
-
-    expect(settingsSrc).toContain('<script setup lang="ts">');
-    expect(settingsSrc).toContain("openai_compatible");
-    expect(settingsSrc).toContain("anthropic");
-    expect(settingsSrc).toContain("ollama");
-    expect(settingsSrc).toContain('type="password"');
   });
 });

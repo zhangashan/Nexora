@@ -4,6 +4,7 @@ import type {
   FlashRequest,
   FlashResult,
 } from "@nexora/core-model";
+import { acquireFlashPortLease, FlashPortLeaseError, type FlashPortLease, type PortLeaseServiceLike, type SerialPortLockLike } from "./portLease.js";
 import { NodeCommandRunner, type CommandRunner } from "./runner.js";
 
 export type FlashStage =
@@ -38,12 +39,21 @@ export interface ExtendedFlashResult extends FlashResult {
   finalStage: FlashStage;
   stageHistory: FlashStage[];
   reconnected: boolean;
+  errorCode?: string;
+  /** 串口锁的原始错误码，如 LOCK_TIMEOUT / PREEMPT_DENIED */
+  lockErrorCode?: string;
 }
 
 export interface FlashOrchestratorOptions {
   mode?: "auto" | "cli" | "simulated";
   esptoolCommand?: string;
   runner?: CommandRunner;
+  /** 完整串口锁（getSharedSerialPortLock()），优先级最高 */
+  serialLock?: SerialPortLockLike;
+  /** 契约 PortLeaseService，或延迟获取函数（portLeaseFromHost(host)） */
+  portLease?: PortLeaseServiceLike | (() => PortLeaseServiceLike);
+  jobId?: string;
+  /** 旧接口，仅在未提供 serialLock / portLease 时使用 */
   deviceService?: Pick<DeviceService, "acquirePort" | "releasePort">;
   onStage?: (ev: FlashStageEvent) => void;
   /** 烧录复位完成并释放串口后的重连回调（如重新连接在线调试/串口监视器） */
@@ -160,32 +170,41 @@ export async function orchestrateFirmwareFlash(
     });
   };
 
+  const revoked = new AbortController();
+  const signal = options?.signal ? AbortSignal.any([options.signal, revoked.signal]) : revoked.signal;
   const checkAbort = () => {
+    if (revoked.signal.aborted) throw new FlashPortLeaseError("PORT_BUSY", `串口 ${request.port} 的占用已被收回`);
     if (options?.signal?.aborted) {
       throw new Error("FLASH_ABORTED");
     }
   };
 
   let effectiveMode: "cli" | "simulated" = "simulated";
+  let toolchainMissing = false;
   if (options?.mode === "cli") {
     effectiveMode = "cli";
   } else if (options?.mode === "auto" || !options?.mode) {
     const probe = await runner.run(esptoolCmd, ["version"]);
-    effectiveMode = probe.exitCode === 0 ? "cli" : "simulated";
+    effectiveMode = "cli";
+    toolchainMissing = probe.exitCode !== 0;
   }
 
   let portAcquired = false;
+  let lease: FlashPortLease | null = null;
   let reconnected = false;
 
   try {
     checkAbort();
+    if (toolchainMissing) throw new Error("TOOLCHAIN_MISSING: 未检测到 esptool");
 
     // 1. 申请统一串口独占租约 ("flash")
     transition("acquiring_port", 5, `正在申请串口 ${request.port} 独占下载权限...`);
     if (options?.simulateFailureAt === "acquiring_port") {
       throw new Error(`串口 ${request.port} 正被其他模块占用`);
     }
-    if (options?.deviceService) {
+    if (options?.serialLock || options?.portLease) {
+      lease = await acquireFlashPortLease(options, request.port, options.jobId ?? String(startedAt), () => revoked.abort());
+    } else if (options?.deviceService) {
       await options.deviceService.acquirePort(request.port, "flash", request.baudRate);
       portAcquired = true;
     }
@@ -200,7 +219,7 @@ export async function orchestrateFirmwareFlash(
 
     if (effectiveMode === "cli") {
       const chipRes = await runner.run(esptoolCmd, buildEsptoolChipIdArgs(request), {
-        signal: options?.signal,
+        signal,
       });
       if (chipRes.exitCode !== 0) {
         throw new Error(`芯片识别失败: ${chipRes.stderr || chipRes.stdout}`);
@@ -232,7 +251,7 @@ export async function orchestrateFirmwareFlash(
       }
       if (effectiveMode === "cli") {
         const eraseRes = await runner.run(esptoolCmd, buildEsptoolEraseArgs(request), {
-          signal: options?.signal,
+          signal,
         });
         if (eraseRes.exitCode !== 0) {
           throw new Error(`Flash 擦除失败: ${eraseRes.stderr || eraseRes.stdout}`);
@@ -256,7 +275,7 @@ export async function orchestrateFirmwareFlash(
     if (effectiveMode === "cli") {
       const writeArgs = buildEsptoolWriteFlashArgs(request, partitions);
       const writeRes = await runner.run(esptoolCmd, writeArgs, {
-        signal: options?.signal,
+        signal,
         onStdoutLine: (line) => {
           const pctMatch = /\((\d+)\s*%\)/.exec(line);
           if (pctMatch) {
@@ -285,6 +304,7 @@ export async function orchestrateFirmwareFlash(
 
     // 7. 释放串口独占租约
     transition("releasing_port", 96, `正在释放串口 ${request.port} 下载租约...`);
+    if (lease) await lease.release();
     if (portAcquired && options?.deviceService) {
       await options.deviceService.releasePort(request.port, "flash");
       portAcquired = false;
@@ -307,10 +327,14 @@ export async function orchestrateFirmwareFlash(
       stageHistory,
       reconnected,
     };
-  } catch (err) {
+  } catch (caught) {
+    const err = revoked.signal.aborted ? new FlashPortLeaseError("PORT_BUSY", `串口 ${request.port} 的占用已被收回`) : caught;
     const isAborted = err instanceof Error && err.message === "FLASH_ABORTED";
     const errorMessage = err instanceof Error ? err.message : String(err);
 
+    if (lease) {
+      try { await lease.release(); } catch { /* ignore secondary release error */ }
+    }
     // 异常恢复：务必释放已申请的串口租约
     if (portAcquired && options?.deviceService) {
       try {
@@ -330,10 +354,14 @@ export async function orchestrateFirmwareFlash(
       durationMs: Date.now() - startedAt,
       port: request.port,
       errorMessage,
+      ...(err instanceof FlashPortLeaseError ? { errorCode: err.code, lockErrorCode: err.lockCode } : {}),
+      ...(toolchainMissing ? { errorCode: "TOOLCHAIN_MISSING" } : {}),
       mode: effectiveMode,
       finalStage,
       stageHistory,
       reconnected: false,
     };
+  } finally {
+    try { await lease?.release(); } catch { /* 已在上面处理 */ }
   }
 }

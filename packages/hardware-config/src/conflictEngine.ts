@@ -6,6 +6,7 @@ import type {
   ValidationReport,
 } from "@nexora/core-model";
 import { isI2cDisplay, resolveDisplayI2cConfig } from "./display.js";
+import { checkPeripheralConfig } from "./peripherals.js";
 import {
   formatStm32PortPin,
   getMcuProfile,
@@ -661,6 +662,8 @@ export function analyzeHardwarePinConflicts(hardware: HardwareModel): PinConflic
       }
     }
   }
+
+  for (const d of checkPeripheralConfig(hardware)) diagnostics.push({ ...d, acknowledgeable: false, acknowledged: false });
 
   // 6. 同一 PinId 被多个不兼容模块复用检查（允许 SPI 总线与屏幕共享 MOSI/SCLK，允许 I2C 总线与屏幕共享 SDA/SCL）
   for (const [pinId, consumers] of pinConsumers.entries()) {

@@ -109,16 +109,43 @@ export function variableTypeToCType(type: VariableType | "void"): string {
   }
 }
 
+/** Scratch 积木 ID 可能含 "*"、"/" 等字符，写入块注释前需转义。 */
+export function sanitizeCComment(value: string): string {
+  return value.replace(/\*\//g, "* /").replace(/\/\*/g, "/ *").replace(/[\r\n]+/g, " ");
+}
+
+/** Scratch 侧的值常以字符串 "0"/"1" 传递。 */
+export function toBool(value: unknown): boolean {
+  if (typeof value === "string") {
+    const s = value.trim().toLowerCase();
+    return s !== "" && s !== "0" && s !== "false";
+  }
+  return Boolean(value);
+}
+
+export function toNumber(value: unknown, fallback = 0): number {
+  if (typeof value === "number") return Number.isFinite(value) ? value : fallback;
+  if (typeof value === "boolean") return value ? 1 : 0;
+  if (typeof value === "string" && value.trim() !== "") {
+    const n = Number(value);
+    return Number.isFinite(n) ? n : fallback;
+  }
+  return fallback;
+}
+
 export function formatCInitialValue(type: VariableType, value: unknown): string {
   switch (type) {
     case "bool":
-      return value ? "true" : "false";
+      return toBool(value) ? "true" : "false";
     case "int32":
-    case "enum":
-      return String(typeof value === "number" ? Math.trunc(value) : 0);
+    case "enum": {
+      const n = Math.max(-2147483648, Math.min(2147483647, Math.trunc(toNumber(value))));
+      return n === -2147483648 ? "(-2147483647 - 1)" : String(n);
+    }
     case "float32": {
-      const num = typeof value === "number" ? value : 0;
-      return Number.isInteger(num) ? `${num}.0f` : `${num}f`;
+      const num = toNumber(value);
+      const s = String(num);
+      return /[.e]/.test(s) ? `${s}f` : `${s}.0f`;
     }
     case "color":
       return hexColorToRgb24(typeof value === "string" ? value : undefined, "0x000000");
@@ -144,6 +171,11 @@ export class MappedCodeBuilder {
     this.lines.push(text);
   }
 
+  /** 追加多行 C 代码 */
+  raw(text: string): void {
+    for (const l of text.replace(/^\n/, "").replace(/\n$/, "").split("\n")) this.lines.push(l);
+  }
+
   block(
     meta: Omit<SourceMapSpanRecord, "file" | "startLine" | "endLine">,
     fn: () => void
@@ -159,7 +191,7 @@ export class MappedCodeBuilder {
     if (meta.peripheralId) tags.push(`peripheral=${meta.peripheralId}`);
     if (meta.assetId) tags.push(`asset=${meta.assetId}`);
     if (tags.length > 0) {
-      this.lines.push(`/* @nexora-map ${tags.join(" ")} */`);
+      this.lines.push(`/* @nexora-map ${sanitizeCComment(tags.join(" "))} */`);
     }
     fn();
     const endLine = this.lines.length;

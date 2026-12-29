@@ -1,0 +1,23 @@
+{
+  "name": "@nexora/blocks-ir",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "Scratch 积木 ⇄ 统一 IR 转换（纯 TS）",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@nexora/contracts": "workspace:*",
+    "@nexora/block-catalog": "workspace:*",
+    "@nexora/core-model": "workspace:*"
+  }
+}

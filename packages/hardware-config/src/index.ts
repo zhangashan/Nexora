@@ -19,3 +19,4 @@ export * from "./display.js";
 export * from "./conflictEngine.js";
 export * from "./service.js";
 export * from "./panel.js";
+export * from "./peripherals.js";

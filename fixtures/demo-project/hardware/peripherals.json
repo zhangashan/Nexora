@@ -1,0 +1,14 @@
+[
+  {
+    "id": "periph_motor_ctrl",
+    "name": "直流电机控制",
+    "kind": "motor",
+    "pinIds": [
+      "pin_motor_ctrl"
+    ],
+    "config": {
+      "activeHigh": true,
+      "defaultState": false
+    }
+  }
+]

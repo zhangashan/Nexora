@@ -1,0 +1,22 @@
+{
+  "name": "@nexora/block-catalog",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "Nexora 积木唯一清单（浏览器安全）",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "gen": "node scripts/gen.mjs"
+  },
+  "dependencies": {
+    "@nexora/contracts": "workspace:*"
+  }
+}

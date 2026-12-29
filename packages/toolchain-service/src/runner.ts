@@ -28,6 +28,8 @@ export class NodeCommandRunner implements CommandRunner {
         cwd: options?.cwd,
         env: options?.env ?? process.env,
         shell: false,
+        // 可取消的任务放进独立进程组，便于连同 ninja/gcc 子进程一起结束
+        detached: Boolean(options?.signal) && process.platform !== "win32",
       });
 
       let stdout = "";
@@ -62,8 +64,17 @@ export class NodeCommandRunner implements CommandRunner {
       });
 
       const onAbort = () => {
-        child.kill("SIGTERM");
+        if (child.pid && process.platform === "win32") {
+          spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"]).on("error", () => child.kill());
+          return;
+        }
+        try {
+          if (child.pid) process.kill(-child.pid, "SIGTERM");
+        } catch {
+          child.kill("SIGTERM");
+        }
       };
+      if (options?.signal?.aborted) onAbort();
       options?.signal?.addEventListener("abort", onAbort, { once: true });
 
       child.on("error", (err) => {

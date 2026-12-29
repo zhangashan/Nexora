@@ -14,3 +14,4 @@ export * from "./protocol.js";
 export * from "./contracts.js";
 export * from "./storage.js";
 export * from "./templates/esp32s3MotorDemo.js";
+export * from "./sha256.js";
