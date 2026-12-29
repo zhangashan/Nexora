@@ -34,6 +34,7 @@ const EVENT_OP_TO_TYPE: Record<string, EventType> = {
   "event.on_boot": "onBoot",
   "event.on_timer": "onTimer",
   "event.on_gpio_edge": "onGpioEdge",
+  "event.on_uart_line": "onUartReceive",
   // 以下两项借用 onTimer 承载，由 nxOnce / nxMessage 区分
   "event.after_boot": "onTimer",
   "event.on_message": "onTimer",
@@ -159,7 +160,7 @@ export function normalizeProjectForCodegen(input: NexoraProject): {
     }
     const p = n.params ?? {};
     const target = n.targetObjectId as string | undefined;
-    const source = str(p.widgetId) ?? str(p.pageId) ?? str(p.pinId) ?? (target && !events.some((e) => e.id === target) ? target : undefined);
+    const source = str(p.widgetId) ?? str(p.pageId) ?? str(p.pinId) ?? str(p.busId) ?? (target && !events.some((e) => e.id === target) ? target : undefined);
     const blk = blockOf.get(n.id);
     const match =
       events.find((e) => !e.irHandlerNodeId && e.id === target) ??

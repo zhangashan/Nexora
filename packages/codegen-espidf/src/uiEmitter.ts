@@ -60,6 +60,26 @@ export function montserratSize(size: unknown): number | undefined {
   return Math.max(8, Math.min(48, Math.round(n / 2) * 2));
 }
 
+
+const CJK_RE = /[\u4E00-\u9FFF\u3000-\u303F\uFF00-\uFFEF]/;
+
+export function hasCjkText(project: NexoraProject): boolean {
+  for (const page of project.ui.pages) {
+    for (const w of page.widgets) {
+      const p = w.props as Record<string, unknown>;
+      for (const k of ["text", "placeholder", "title"]) {
+        if (typeof p[k] === "string" && CJK_RE.test(p[k] as string)) return true;
+      }
+      if (Array.isArray(p.options)) {
+        for (const opt of p.options) {
+          if (typeof opt === "string" && CJK_RE.test(opt)) return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
 export function collectFontSizes(project: NexoraProject): number[] {
   const set = new Set<number>();
   for (const p of project.ui.pages) for (const w of p.widgets) {
@@ -183,8 +203,17 @@ export function emitUiComponent(project: NexoraProject): EmittedFile[] {
         if (st.borderWidth !== undefined) call("lv_obj_set_style_border_width", int(st.borderWidth), "LV_PART_MAIN");
         if (st.borderColor) call("lv_obj_set_style_border_color", "lv_color_hex(" + hexColorToRgb24(st.borderColor) + ")", "LV_PART_MAIN");
         if (st.padding !== undefined) call("lv_obj_set_style_pad_all", int(st.padding), "LV_PART_MAIN");
+        const wProps = (widget.props ?? {}) as Record<string, unknown>;
+        const widgetHasCjk =
+          (typeof wProps.text === "string" && CJK_RE.test(wProps.text)) ||
+          (typeof wProps.placeholder === "string" && CJK_RE.test(wProps.placeholder)) ||
+          (Array.isArray(wProps.options) && wProps.options.some((o) => typeof o === "string" && CJK_RE.test(o)));
         const fs = montserratSize(st.fontSize);
-        if (fs) call("lv_obj_set_style_text_font", "&lv_font_montserrat_" + fs, "LV_PART_MAIN");
+        if (widgetHasCjk) {
+          call("lv_obj_set_style_text_font", "&lv_font_source_han_sans_sc_16_cjk", "LV_PART_MAIN");
+        } else if (fs) {
+          call("lv_obj_set_style_text_font", "&lv_font_montserrat_" + fs, "LV_PART_MAIN");
+        }
         if (st.textAlign && ["left", "center", "right"].includes(st.textAlign)) {
           call("lv_obj_set_style_text_align", "LV_TEXT_ALIGN_" + st.textAlign.toUpperCase(), "LV_PART_MAIN");
         }

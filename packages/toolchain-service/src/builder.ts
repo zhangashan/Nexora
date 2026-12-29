@@ -12,6 +12,7 @@ import {
   type MappedBuildDiagnostic,
 } from "./errorMapper.js";
 import { runPreBuildCheck, runPreBuildCheckForDir } from "./precheck.js";
+import { resolveEspIdfEnvironment } from "./idfEnv.js";
 import { NodeCommandRunner, type CommandRunner } from "./runner.js";
 import {
   buildSimulatedFirmwareSizeReport,
@@ -43,6 +44,9 @@ export interface ExtendedBuildResult extends BuildResult {
 
 export interface BuildOrchestratorOptions {
   mode?: "auto" | "cli" | "simulated";
+  idfPath?: string;
+  idfToolsPath?: string;
+  env?: NodeJS.ProcessEnv;
   idfCommand?: string;
   runner?: CommandRunner;
   hardwareService?: Pick<HardwareConfigService, "validateHardware">;
@@ -152,12 +156,14 @@ export async function orchestrateFirmwareBuild(
   let firmwareBinPath = path.join(buildDir, projectBinName);
   const sourceMap = await loadSourceMapFromProjectDir(rootDir);
 
+  const idfEnv = options?.env ?? resolveEspIdfEnvironment({ idfPath: options?.idfPath, idfToolsPath: options?.idfToolsPath }).env;
+
   // 决定执行模式：cli 或 simulated
   let effectiveMode: "cli" | "simulated" = "simulated";
   if (options?.mode === "cli") {
     effectiveMode = "cli";
   } else if (options?.mode === "auto" || !options?.mode) {
-    const probe = await runner.run(options?.idfCommand ?? "idf.py", ["--version"]);
+    const probe = await runner.run(options?.idfCommand ?? "idf.py", ["--version"], { env: idfEnv });
     if (probe.exitCode !== 0) {
       // 缺少工具链必须报错；仿真只能通过 mode: "simulated" 显式开启
       const diag = { code: "TOOLCHAIN_MISSING", severity: "error" as const, message: "未检测到 ESP-IDF 工具链，请先安装或配置 ESP-IDF" };
@@ -181,6 +187,7 @@ export async function orchestrateFirmwareBuild(
 
     const res = await runner.run(idfCmd, args, {
       cwd: firmwareDir,
+      env: idfEnv,
       signal: options?.signal,
       onStdoutLine: (line) => {
         collectedOutputLines.push(line);
@@ -221,7 +228,7 @@ export async function orchestrateFirmwareBuild(
       if (desc.app_bin) firmwareBinPath = path.join(buildDir, path.basename(desc.app_bin));
     } catch { /* 保留推导出的文件名 */ }
     emitProgress("size_report", 92, "统计固件体积与 Flash/RAM 占用...");
-    const sizeRes = await runner.run(idfCmd, buildIdfSizeArgs(firmwareDir), { cwd: firmwareDir });
+    const sizeRes = await runner.run(idfCmd, buildIdfSizeArgs(firmwareDir), { cwd: firmwareDir, env: idfEnv });
     const sizeReport = parseIdfSizeOutput(sizeRes.stdout, {
       flashSizeMB: precheck.project?.hardware.board.flashSizeMB,
       psramEnabled: (precheck.project?.hardware.board.psramMode ?? "none") !== "none",

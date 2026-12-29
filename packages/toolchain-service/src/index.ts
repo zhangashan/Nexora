@@ -12,6 +12,7 @@ export * from "./precheck.js";
 export * from "./errorMapper.js";
 export * from "./sizeReport.js";
 export * from "./runner.js";
+export * from "./idfEnv.js";
 export * from "./builder.js";
 export * from "./flasher.js";
 export * from "./service.js";

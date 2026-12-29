@@ -1,5 +1,6 @@
 // 编译/烧录状态机。纯 JS，不依赖 React，可在 Node 中单测。
 // 状态：idle（空闲）| running（进行中）| success（成功）| failed（失败）
+// 默认走真实 host.toolchain；仅在显式开启 simulationMode 时才运行模拟。
 
 export const JOB_STATES = ['idle', 'running', 'success', 'failed'];
 
@@ -20,7 +21,8 @@ export const initialBuildState = () => ({
     build: idleJob(),
     flash: idleJob(),
     lastBuildJobId: null,
-    port: null
+    port: null,
+    simulationMode: false
 });
 
 export const isBusy = state => state.build.status === 'running' || state.flash.status === 'running';
@@ -33,8 +35,23 @@ const firstError = list => {
     return d ? d.message : '';
 };
 
+const firstErrorCode = list => {
+    const d = (list || []).find(x => x.severity === 'error' && x.code);
+    return d ? d.code : null;
+};
+
 export const buildReducer = (state, action) => {
+    if (action.type === 'reset') {
+        return isBusy(state) ? state : Object.assign(initialBuildState(), {simulationMode: state.simulationMode});
+    }
+    if (action.type === 'setSimulation') {
+        if (isBusy(state)) return state;
+        const enabled = Boolean(action.enabled);
+        if (enabled === state.simulationMode) return state;
+        return Object.assign(initialBuildState(), {simulationMode: enabled});
+    }
     const job = state[action.kind];
+    if (!job) return state;
     const set = (patch, extra) => Object.assign({}, state, {[action.kind]: Object.assign({}, job, patch)}, extra);
     switch (action.type) {
     case 'start':
@@ -59,7 +76,11 @@ export const buildReducer = (state, action) => {
             }), action.kind === 'build' ? {lastBuildJobId: r.jobId} : null);
         }
         if (r.status === 'cancelled') return set(Object.assign(idleJob(), {cancelled: true}));
-        return set(Object.assign(common, {status: 'failed', message: firstError(r.diagnostics)}));
+        return set(Object.assign(common, {
+            status: 'failed',
+            errorCode: firstErrorCode(r.diagnostics),
+            message: firstError(r.diagnostics)
+        }));
     }
     case 'error':
         return set(Object.assign(idleJob(), {
@@ -68,8 +89,6 @@ export const buildReducer = (state, action) => {
             message: action.message || '',
             diagnostics: action.diagnostics || []
         }));
-    case 'reset':
-        return isBusy(state) ? state : initialBuildState();
     default:
         return state;
     }
@@ -88,7 +107,8 @@ export const createBuildController = deps => {
     let state = initialBuildState();
     const listeners = new Set();
     let offs = [];
-    let active = null; // {kind, jobId, early: [], cancelRequested}
+    let active = null; // {kind, jobId, early: [], cancelRequested, localSimTimer?}
+    let simSeq = 0;
 
     const dispatch = action => {
         const next = buildReducer(state, action);
@@ -111,11 +131,16 @@ export const createBuildController = deps => {
         } else {
             active = null;
             dispatch({type, kind, result: payload});
+            if (payload.status === 'failed' &&
+                firstErrorCode(payload.diagnostics) === 'TOOLCHAIN_MISSING' &&
+                deps.onToolchainMissing) {
+                deps.onToolchainMissing();
+            }
         }
     };
 
     const connect = () => {
-        if (offs.length || !host) return;
+        if (offs.length || !host || typeof host.on !== 'function') return;
         offs = [
             host.on('toolchain.progress', p => handle('progress', p)),
             host.on('toolchain.done', p => handle('done', p))
@@ -126,21 +151,87 @@ export const createBuildController = deps => {
         offs = [];
     };
 
-    const requestCancel = jobId => host.toolchain.cancel({jobId}).catch(() => null);
+    const requestCancel = jobId => {
+        if (active && active.localSimCancel) {
+            active.localSimCancel();
+            return Promise.resolve({cancelled: true});
+        }
+        return host && host.toolchain ? host.toolchain.cancel({jobId}).catch(() => null) : Promise.resolve(null);
+    };
+
+    const fail = (code, message) => {
+        const err = new Error(message || '');
+        err.code = code;
+        throw err;
+    };
+
+    const runLocalSimulation = (kind, current) => {
+        simSeq += 1;
+        const jobId = `sim_${kind}_${simSeq}`;
+        const steps = kind === 'build' ?
+            ['[模拟] 生成 ESP-IDF 代码', '[模拟] 编译组件', '[模拟] 链接固件'] :
+            ['[模拟] 连接设备', '[模拟] 写入分区', '[模拟] 硬件复位'];
+        let step = 0;
+        let cancelled = false;
+        let timer = null;
+        current.localSimCancel = () => {
+            cancelled = true;
+            if (timer) clearTimeout(timer);
+            if (active === current) {
+                handle('done', {
+                    jobId,
+                    kind,
+                    status: 'cancelled',
+                    durationMs: 1,
+                    simulated: true,
+                    diagnostics: []
+                });
+            }
+        };
+        const advance = () => {
+            if (cancelled || active !== current) return;
+            if (step < steps.length) {
+                const pct = Math.round(((step + 1) / (steps.length + 1)) * 100);
+                handle('progress', {jobId, kind, percent: pct, message: steps[step]});
+                step += 1;
+                timer = setTimeout(advance, 5);
+                return;
+            }
+            handle('done', {
+                jobId,
+                kind,
+                status: 'success',
+                durationMs: 15,
+                simulated: true,
+                diagnostics: [],
+                flashUsedBytes: kind === 'build' ? 524288 : null,
+                ramUsedBytes: kind === 'build' ? 131072 : null
+            });
+        };
+        timer = setTimeout(advance, 5);
+        return Promise.resolve({jobId});
+    };
 
     const run = async (kind, start) => {
         if (active || isBusy(state)) return;
         const current = {kind, jobId: null, early: [], cancelRequested: false};
         active = current;
+        const useSim = state.simulationMode;
         dispatch({type: 'start', kind});
         try {
-            if (!host || !host.toolchain) {
-                const err = new Error('');
-                err.code = 'HOST_UNAVAILABLE';
-                throw err;
+            if (!useSim) {
+                // 真实模式：绝不静默回退到模拟成功
+                if (!host || !host.toolchain) {
+                    fail('HOST_UNAVAILABLE', '未检测到本地编译服务，请启动桌面端或显式开启「模拟」模式');
+                }
+                if (host.simulated) {
+                    fail('HOST_UNAVAILABLE', '当前未连接本地 ESP-IDF 服务，请启动桌面端或显式开启「模拟」模式');
+                }
             }
             connect();
-            const ref = await start();
+            const ref = useSim && (!host || !host.simulated || !host.toolchain) ?
+                await runLocalSimulation(kind, current) :
+                await start();
             current.jobId = ref.jobId;
             dispatch({type: 'accepted', kind, jobId: ref.jobId});
             current.early.forEach(([type, p]) => handle(type, p));
@@ -153,14 +244,10 @@ export const createBuildController = deps => {
         }
     };
 
-    const fail = code => {
-        const err = new Error('');
-        err.code = code;
-        throw err;
-    };
-
     return {
-        simulated: Boolean(host && host.simulated),
+        get simulated () {
+            return state.simulationMode;
+        },
         getState: () => state,
         subscribe: fn => {
             listeners.add(fn);
@@ -168,6 +255,8 @@ export const createBuildController = deps => {
         },
         connect,
         disconnect,
+        setSimulation: enabled => dispatch({type: 'setSimulation', enabled}),
+        toggleSimulation: () => dispatch({type: 'setSimulation', enabled: !state.simulationMode}),
         build: () => run('build', async () => {
             if (deps.beforeBuild) await deps.beforeBuild();
             return host.toolchain.build({project: deps.getProject(), mode: 'debug'});
@@ -178,7 +267,8 @@ export const createBuildController = deps => {
             return run('flash', async () => {
                 const project = deps.getProject();
                 const session = project && project.debug && project.debug.session;
-                const port = pickPort(await host.device.list(), session && session.lastPort);
+                const devices = host && host.device ? await host.device.list() : [];
+                const port = pickPort(devices, session && session.lastPort);
                 if (!port) fail('DEVICE_MISSING');
                 state = Object.assign({}, state, {port});
                 return host.toolchain.flash({buildJobId, port});

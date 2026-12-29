@@ -1,6 +1,6 @@
 import type { NexoraProject } from "@nexora/core-model";
 import { emitComponentManifest } from "./toolchainLock.js";
-import { collectFontSizes } from "./uiEmitter.js";
+import { collectFontSizes, hasCjkText } from "./uiEmitter.js";
 import { resolveTargetBackend } from "./stm32HalEmitter.js";
 import { escapeCString, MappedCodeBuilder, sanitizeCIdentifier, type EmittedFile } from "./utils.js";
 
@@ -93,6 +93,7 @@ export function emitTopLevelProjectFiles(project: NexoraProject): EmittedFile[] 
     "CONFIG_FREERTOS_HZ=1000"
   );
   for (const size of collectFontSizes(project)) sdkLines.push(`CONFIG_LV_FONT_MONTSERRAT_${size}=y`);
+  if (hasCjkText(project)) sdkLines.push("CONFIG_LV_FONT_SOURCE_HAN_SANS_SC_16_CJK=y");
 
   const existingKeys = new Set(
     sdkLines.map((l) => l.split("=")[0].replace(/^#\s*/, "").replace(/\s+is not set$/, ""))

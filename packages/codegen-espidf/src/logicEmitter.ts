@@ -74,7 +74,7 @@ class Ctx {
   isStr(x: unknown): boolean {
     const n = this.node(x);
     if (!n) return typeof x === "string" && x.trim() !== "" && !Number.isFinite(Number(x));
-    if (n.op === "expr.concat") return true;
+    if (n.op === "expr.concat" || n.op === "uart.received_line") return true;
     if (n.op === "var.get") return this.v(n.targetObjectId ?? n.params?.varId).type === "string";
     if (n.op === "ui.get_value") {
       const id = n.targetObjectId ?? n.params?.widgetId;
@@ -128,12 +128,17 @@ class Ctx {
     const p = n.params ?? {};
     const t = n.targetObjectId as string | undefined;
     if (n.op === "sensor.read") {
+      checkConstParams(n);
       const per = this.periph(t ?? p.periphId);
+      if (per.kind !== "sensor") bad("sensor.read 需要 sensor 外设，" + per.id + " 是 " + per.kind);
       const drv = String(per.config.driver ?? "");
       const metric = String(p.metric ?? "temperature");
       if (!Object.prototype.hasOwnProperty.call(SENSOR_DRIVERS, drv)) bad("传感器 " + per.id + " 的 config.driver 无效：" + (drv || "（未设置）") + "，可选 " + Object.keys(SENSOR_DRIVERS).join("/"));
       if (!SENSOR_DRIVERS[drv].includes(metric)) bad("驱动 " + drv + " 不支持测量量 " + metric);
-      unsupported("传感器驱动 " + drv + " 尚未实现（sensor.read）");
+      this.emitted.push(n.id);
+      const gpio = this.macro(per);
+      if (drv === "ds18b20") return "nexora_bsp_sensor_read_ds18b20(" + gpio + ")";
+      return "nexora_bsp_sensor_read_dht(" + gpio + ", " + (drv === "dht22" ? "true" : "false") + ", " + (metric === "humidity" ? "true" : "false") + ")";
     }
     checkConstParams(n);
     if (!SUPPORTED_IR_EXPRS.includes(n.op)) unsupported("代码生成器不支持表达式操作 " + n.op);
@@ -177,6 +182,12 @@ class Ctx {
         }
         case "ui.is_page": return "(lv_screen_active() == " + this.page(t ?? p.pageId) + ")";
         case "timer.millis": return "nexora_rt_timer_ms()";
+        case "sensor.chip_temp": return "nexora_bsp_sensor_read_chip_temp()";
+        case "uart.received_line": return "s_nx_uart_line";
+        case "fn.arg": {
+          const argName = S(p.name) ?? bad("fn.arg 缺少形参名");
+          return this.fnParams.get(argName) ?? bad("找不到函数形参 " + argName + "（fn.arg 只能在自定义函数内使用）");
+        }
         case "ui.get_value": {
           const id = t ?? p.widgetId;
           const w = this.widget(id);
@@ -199,6 +210,9 @@ class Ctx {
   motors = new Map<string, string>();
   stopAll = false;
   loopDepth = 0;
+  inFn = false;
+  fnParams = new Map<string, string>();
+  fns = new Map<string, CustomFnMeta>();
   tmp = 0;
   constructor(readonly project: NexoraProject, readonly sb: MappedCodeBuilder, readonly diags: ProjectDiagnostic[]) {
     for (const v of project.logic.variables) this.vars.set(v.id, v);
@@ -289,6 +303,37 @@ class Ctx {
     if (!exprRef(x) && v.type === "color") return v.cSymbol + " = " + formatCInitialValue("color", x) + ";";
     return assign(v, this.expr(x, def));
   }
+}
+
+
+interface ResolvedUartBus {
+  uartNum: number;
+  txGpio: number;
+  rxGpio: number;
+  baudRate: number;
+}
+
+function resolveUartBus(project: NexoraProject, busId: unknown): ResolvedUartBus {
+  const k = S(busId);
+  const bus = project.hardware.buses.find((b) => b.id === k && b.kind === "UART") ?? bad("找不到 UART 总线 " + String(busId));
+  const hostStr = String(bus.host ?? "UART_NUM_1").toUpperCase();
+  const uartNum = hostStr.includes("0") ? 0 : hostStr.includes("2") ? 2 : 1;
+  const pinGpio = (id: unknown) => {
+    const pin = project.hardware.pins.find((p) => p.id === id);
+    return pin ? Math.trunc(pin.gpio) : -1;
+  };
+  const txId = S(bus.params?.txPinId) ?? bus.pinIds[0];
+  const rxId = S(bus.params?.rxPinId) ?? bus.pinIds[1];
+  const baudRate = Math.max(300, Math.round(toNumber(bus.params?.baudRate, 115200)));
+  return { uartNum, txGpio: pinGpio(txId), rxGpio: pinGpio(rxId), baudRate };
+}
+
+interface CustomFnMeta {
+  name: string;
+  symbol: string;
+  node: IrNode;
+  params: string[];
+  cParams: string[];
 }
 
 function assign(v: ProjectVariable, e: string): string {
@@ -396,6 +441,28 @@ function emitBody(c: Ctx, n: IrNode, ind: string) {
       for (const l of String(n.rawCode ?? p.rawCode ?? "").split("\n")) out(l);
       return;
     case "config.display_spi": return out("/* config.display_spi: 以 hardware.display 为准 */");
+    case "fn.define": return out("/* fn.define: 已在文件顶层生成静态函数 */");
+    case "uart.send": {
+      const bus = resolveUartBus(c.project, t ?? p.busId);
+      return out("nexora_bsp_uart_send(" + bus.uartNum + ", " + bus.txGpio + ", " + bus.rxGpio + ", " + bus.baudRate + ", " + c.str(p.payload) + ");");
+    }
+    case "fn.call": {
+      const fnName = S(p.name) ?? bad("fn.call 缺少函数名");
+      const meta = c.fns.get(fnName) ?? bad("找不到自定义函数 " + fnName);
+      const rawArgs = Array.isArray(p.args) ? (p.args as unknown[]) : [];
+      const callArgs = meta.params.map((_, idx) => "(float)(" + (idx < rawArgs.length ? c.expr(rawArgs[idx], 0) : "0") + ")");
+      return out(meta.symbol + "(" + callArgs.join(", ") + ");");
+    }
+    case "fn.call_c": {
+      const cName = S(p.name) ?? bad("fn.call_c 缺少 C 函数名");
+      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(cName)) bad("非法 C 函数名 " + cName);
+      return out(cName + "();");
+    }
+    case "fn.return": {
+      if (!c.inFn) bad("fn.return 只能在自定义函数内使用");
+      const hasVal = p.value !== undefined && p.value !== null && p.value !== "";
+      return out("return " + (hasVal ? "(float)(" + c.expr(p.value, 0) + ")" : "0.0f") + ";");
+    }
     case "ctrl.repeat_until": return body("while (!((" + cond() + ") != 0))", true);
     case "ctrl.wait_until":
       out("while (!((" + cond() + ") != 0)) { nexora_rt_delay_ms(10);" + (c.stopAll ? " if (s_nx_stopped) return;" : "") + " }");
@@ -628,6 +695,39 @@ export function emitLogicComponent(project: NexoraProject, diagnostics: ProjectD
   const c = new Ctx(project, sb, diagnostics);
   c.stopAll = project.logic.ir.nodes.some((n) => n.op === "ctrl.stop" && (n.params?.scope ?? "all") === "all");
   if (c.stopAll) sb.line("static bool s_nx_stopped;");
+  const usesUartRx = events.some((ev) => ev.eventType === "onUartReceive") || project.logic.ir.nodes.some((n) => n.op === "uart.received_line");
+  if (usesUartRx) sb.line("static char s_nx_uart_line[NEXORA_STR_CAP];");
+
+  // 外部 user/ C 函数前向声明（fn.call_c）
+  const externCFns = new Set<string>();
+  for (const node of project.logic.ir.nodes) {
+    if (node.op === "fn.call_c") {
+      const cName = S(node.params?.name);
+      if (cName && /^[A-Za-z_][A-Za-z0-9_]*$/.test(cName)) externCFns.add(cName);
+    }
+  }
+  for (const cName of externCFns) sb.line("extern void " + cName + "(void);");
+
+  // 自定义函数（fn.define）收集与前向声明
+  const fnDefs: CustomFnMeta[] = [];
+  for (const node of project.logic.ir.nodes) {
+    if (node.op !== "fn.define") continue;
+    const fnName = S(node.params?.name);
+    if (!fnName) {
+      diagnostics.push({ code: "CODEGEN_INVALID_IR_PARAM", severity: "error", message: "fn.define 缺少函数名（IR " + node.id + "）", targetId: node.id, targetKind: "ir" });
+      continue;
+    }
+    const rawParams = Array.isArray(node.params?.params) ? (node.params?.params as unknown[]).map((x) => String(x)) : [];
+    const cParams = rawParams.map((pname, idx) => "nx_arg_" + idx + "_" + sanitizeCIdentifier(pname));
+    const symbol = "nx_fn_" + sanitizeCIdentifier(fnName) + "_" + fnDefs.length;
+    const meta: CustomFnMeta = { name: fnName, symbol, node, params: rawParams, cParams };
+    fnDefs.push(meta);
+    c.fns.set(fnName, meta);
+  }
+  for (const meta of fnDefs) {
+    const sig = meta.cParams.length ? meta.cParams.map((p) => "float " + p).join(", ") : "void";
+    sb.line("__attribute__((unused)) static float " + meta.symbol + "(" + sig + ");");
+  }
   for (const per of project.hardware.peripherals) {
     if (per.kind !== "motor" || project.hardware.pins.find((x) => x.id === per.pinIds[0])?.mode !== "pwm") continue;
     const m = "s_nx_motor" + c.motors.size;
@@ -647,6 +747,25 @@ export function emitLogicComponent(project: NexoraProject, diagnostics: ProjectD
   const bindings = emitBindings(c);
   for (const l of bindings.code) sb.line(l);
   sb.line("");
+
+  // 生成自定义函数体
+  for (const meta of fnDefs) {
+    c.emitted.push(meta.node.id);
+    const sig = meta.cParams.length ? meta.cParams.map((p) => "float " + p).join(", ") : "void";
+    sb.line("__attribute__((unused)) static float " + meta.symbol + "(" + sig + ") {");
+    for (const cp of meta.cParams) sb.line("    (void)" + cp + ";");
+    const prevInFn = c.inFn;
+    const prevParams = c.fnParams;
+    c.inFn = true;
+    c.fnParams = new Map<string, string>(meta.params.map((pn, i) => [pn, meta.cParams[i]]));
+    const fnKids = Array.isArray(meta.node.params?.body) ? (meta.node.params?.body as string[]) : childIds(project, meta.node);
+    emitList(c, fnKids, "    ");
+    c.inFn = prevInFn;
+    c.fnParams = prevParams;
+    sb.line("    return 0.0f;");
+    sb.line("}");
+    sb.line("");
+  }
 
   const init: string[] = [...bindings.attach, "nexora_logic_sync_bindings(true);"];
   const poll: string[] = [];
@@ -694,6 +813,13 @@ export function emitLogicComponent(project: NexoraProject, diagnostics: ProjectD
       const ms = Math.max(10, Math.round(toNumber(ev.intervalMs, 1000)));
       sb.line("static void " + h + "_tick(lv_timer_t *t) { (void)t; " + h + "(NULL); }");
       init.push("lv_timer_create(" + h + "_tick, " + ms + ", NULL);");
+    } else if (ev.eventType === "onUartReceive") {
+      try {
+        const u = resolveUartBus(project, ev.sourceId);
+        poll.push("if (nexora_bsp_uart_read_line(" + u.uartNum + ", " + u.txGpio + ", " + u.rxGpio + ", " + u.baudRate + ", s_nx_uart_line, sizeof(s_nx_uart_line))) { " + h + "(NULL); }");
+      } catch (e) {
+        report("CODEGEN_INVALID_IR_PARAM", "error", e instanceof Error ? e.message : String(e));
+      }
     } else if (ev.eventType === "onGpioEdge") {
       const pin = pinOf(ev.sourceId);
       if (pin) edgeWatch(pin.gpio, ev.nxEdge ?? "rising");

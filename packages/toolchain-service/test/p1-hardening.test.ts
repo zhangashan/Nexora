@@ -73,6 +73,7 @@ it("取消会结束子进程", async () => {
 
 const ctl = (opts = {}, extra = {}) => {
   const c = createBuildController({ host: createMockHostClient({ stepMs: 1, ...opts }), getProject: () => project, ...extra });
+  c.setSimulation(true);
   const seen: any[] = [];
   c.subscribe((s: any) => seen.push(s));
   const settle = (k: string) => new Promise<any>((res) => {

@@ -27,10 +27,13 @@ export function buildCoverageProject(): NexoraProject {
   const pin = (id: string, gpio: number, mode: string) => p.hardware.pins.push({ id, gpio, label: id, mode, pull: "up", ownerId: "x", ownerKind: "peripheral" });
   pin("pin_in", 4, "input"); pin("pin_pwm", 6, "pwm"); pin("pin_adc", 1, "adc");
   pin("pin_dir", 7, "output"); pin("pin_led", 15, "output"); pin("pin_relay", 16, "output"); pin("pin_buz", 17, "pwm"); pin("pin_srv", 18, "pwm");
+  pin("pin_dht", 41, "input_output"); pin("pin_ds18", 42, "input_output"); pin("pin_uart_tx", 43, "output"); pin("pin_uart_rx", 44, "input");
   const per = (id: string, kind: string, pinIds: string[], config = {}) => p.hardware.peripherals.push({ id, name: id, kind, pinIds, config });
   per("periph_pwm", "motor", ["pin_pwm", "pin_dir"], { activeHigh: false, freqHz: 1000 });
   per("periph_led", "led", ["pin_led"]); per("periph_relay", "relay", ["pin_relay"], { activeHigh: false });
   per("periph_buz", "buzzer", ["pin_buz"]); per("periph_srv", "servo", ["pin_srv"]);
+  per("periph_dht", "sensor", ["pin_dht"], { driver: "dht22" }); per("periph_ds18", "sensor", ["pin_ds18"], { driver: "ds18b20" });
+  p.hardware.buses.push({ id: "bus_uart1", name: "UART1", kind: "UART", host: "UART_NUM_1", pinIds: ["pin_uart_tx", "pin_uart_rx"], params: { baudRate: 115200 } });
   p.hardware.peripherals.push({ id: "periph_none", name: "none", kind: "sensor", pinIds: [], config: {} });
 
   const nodes: any[] = [];
@@ -92,6 +95,14 @@ export function buildCoverageProject(): NexoraProject {
   s("log.print_var", { varId: "var_s" });
   s("event.emit", { message: "go" });
   s("event.emit_wait", { message: "go" });
+  s("var.set", { varId: "var_f", value: X("sensor.read", { periphId: "periph_dht", metric: "temperature" }) });
+  s("var.set", { varId: "var_f", value: X("sensor.read", { periphId: "periph_dht", metric: "humidity" }) });
+  s("var.set", { varId: "var_f", value: X("sensor.read", { periphId: "periph_ds18", metric: "temperature" }) });
+  s("var.set", { varId: "var_f", value: X("sensor.chip_temp") });
+  s("uart.send", { busId: "bus_uart1", payload: "hello" });
+  add("fn.define", { name: "scale_val", params: ["x"] }, { children: [add("fn.return", { value: X("expr.add", { left: X("fn.arg", { name: "x" }), right: "1" }) })] });
+  s("fn.call", { name: "scale_val", args: [F] }, { kind: "function_call" });
+  s("fn.call_c", { name: "nexora_user_on_boot" }, { kind: "function_call" });
   s("raw_c", {}, { kind: "custom_code", rawCode: "(void)0;" });
   s("ctrl.stop", { scope: "this script" });
   const ev = (op: string, params: any, children: string[] = []) => add(op, params, { kind: "event_handler", children });
@@ -103,6 +114,7 @@ export function buildCoverageProject(): NexoraProject {
   ev("event.after_boot", { delayMs: 500 });
   ev("event.on_message", { message: "go" });
   ev("event.on_gpio_edge", { pinId: "pin_in", edge: "both" });
+  ev("event.on_uart_line", { busId: "bus_uart1" }, [add("var.set", { varId: "var_s", value: X("uart.received_line") })]);
   p.logic.events = [];
   p.logic.ir = { ...p.logic.ir, nodes, edges: [], sourceMap: [{ irNodeId: body[0], blockId: "a*/b" }] };
   return p;
