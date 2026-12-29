@@ -77,10 +77,7 @@ export interface PlannedEspIdfOutput {
 
 function collectGapWarnings(project: NexoraProject): ProjectDiagnostic[] {
   const out: ProjectDiagnostic[] = [];
-  const texts = JSON.stringify([project.ui.pages.map((p) => p.widgets.map((w) => w.props)), project.logic.ir.nodes.map((n) => n.params)]);
-  if (/[\u3400-\u9fff]/.test(texts)) {
-    out.push({ code: "CODEGEN_CJK_FONT_MISSING", severity: "warning", message: "界面含中文，但生成器尚未嵌入中文字体子集，真机上中文无法显示", path: "ui" });
-  }
+  // 中文文本已由 projectFilesEmitter 启用 CONFIG_LV_FONT_SOURCE_HAN_SANS_SC_16_CJK，并由 uiEmitter 为控件设置该字体，不再告警。
   if (project.hardware.display.touch?.enabled) {
     out.push({ code: "CODEGEN_TOUCH_DRIVER_MISSING", severity: "warning", message: "已启用触摸，但生成器尚未生成触摸驱动与 LVGL 输入设备", path: "hardware.display.touch" });
   }

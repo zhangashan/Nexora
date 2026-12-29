@@ -16,6 +16,7 @@ import {
 } from "@nexora/contracts";
 import type { NexoraProject } from "@nexora/core-model";
 import { createEspIdfCodeGenerator, planEspIdfProjectFiles } from "../../../codegen-espidf/src/index.js";
+import { blocksToIr } from "../../../blocks-ir/src/index.js";
 import {
   createToolchainService,
   portLeaseFromHost,
@@ -50,6 +51,27 @@ function isSupportedEspIdfVersion(version?: string): boolean {
 function sanitizeDirSegment(raw: string): string {
   const cleaned = raw.replace(/[^a-zA-Z0-9_-]/g, "_").replace(/^_+|_+$/g, "");
   return cleaned || "nexora_app";
+}
+
+
+/**
+ * 生成代码前，用 @nexora/blocks-ir 把当前 Scratch 积木（logic.blocks.vmProject）重新转换为统一 IR，
+ * 这样用户在「代码」页编辑过的积木会真正进入固件。logic.ir 只是可重建缓存。
+ * - 项目没有积木快照（targets 缺失）时保持原 logic.ir（例如仅有旧版 IR 的导入项目）。
+ * - 转换成功后清空 logic.events：旧事件绑定引用的是旧 IR 节点，代码生成器会按新 IR 的事件根重新推导。
+ */
+export function refreshIrFromBlocks(project: NexoraProjectV2): { project: NexoraProjectV2; diagnostics: Diagnostic[] } {
+  const targets = project?.logic?.blocks?.vmProject?.targets;
+  if (!Array.isArray(targets) || targets.length === 0) return { project, diagnostics: [] };
+  const res = blocksToIr(project);
+  const errors = res.diagnostics.filter((d) => d.severity === "error");
+  if (!res.ok || errors.length) {
+    throw new HostError("INVALID_ARGUMENT", "积木转换为固件 IR 失败，请检查积木参数或连线", res.diagnostics);
+  }
+  return {
+    project: { ...project, logic: { ...project.logic, ir: res.ir as NexoraProjectV2["logic"]["ir"], events: [] } },
+    diagnostics: res.diagnostics,
+  };
 }
 
 function toCoreProject(project: NexoraProjectV2): NexoraProject {
@@ -261,7 +283,8 @@ export function createToolchainHostService(
       if (!req?.project) {
         throw new HostError("INVALID_ARGUMENT", "缺少项目模型 project");
       }
-      const out = planEspIdfProjectFiles(toCoreProject(req.project));
+      const refreshed = refreshIrFromBlocks(req.project);
+      const out = planEspIdfProjectFiles(toCoreProject(refreshed.project));
       const diagnostics = mapDiagnostics(out.backendDiagnostics);
       const hasError = diagnostics.some((d) => d.severity === "error");
       return {
@@ -270,7 +293,7 @@ export function createToolchainHostService(
           path: f.relativePath,
           content: f.content,
         })),
-        diagnostics,
+        diagnostics: [...mapDiagnostics(refreshed.diagnostics), ...diagnostics],
       };
     },
 
@@ -285,7 +308,7 @@ export function createToolchainHostService(
       void (async () => {
         const startedAt = Date.now();
         try {
-          const coreProject = toCoreProject(req.project);
+          const coreProject = toCoreProject(refreshIrFromBlocks(req.project).project);
           const baseCacheDir = host.paths.buildCacheDir || os.tmpdir();
           const workDir = path.join(
             baseCacheDir,
