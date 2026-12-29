@@ -20,3 +20,4 @@ export * from "./normalize.js";
 export * from "./runtimeSources.js";
 export * from "./generator.js";
 export * from "./legacyImport.js";
+export { emitDriversComponent, NEXORA_DRIVERS_SOURCES } from "./driverSources.js";
