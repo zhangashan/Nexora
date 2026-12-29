@@ -24,7 +24,11 @@ const messages = {
         'nexora.designer.bindings.dir.write': '写入 (控件→变量)',
         'nexora.designer.bindings.dir.two_way': '双向同步',
         'nexora.designer.button.navigatePage': '点击切页',
-        'nexora.designer.button.navigateNone': '无动作'
+        'nexora.designer.button.navigateNone': '无动作',
+        'nexora.designer.assets.drawer': '资源抽屉',
+        'nexora.designer.assets.import': '导入图片 / 音频',
+        'nexora.designer.assets.imageAsset': '图片资源',
+        'nexora.designer.assets.noneCustom': '无 / 自定义路径'
     },
     'en': {
         'nexora.designer.screenDesigner': 'Screen Designer',
@@ -50,7 +54,11 @@ const messages = {
         'nexora.designer.bindings.dir.write': 'Write (Widget -> Var)',
         'nexora.designer.bindings.dir.two_way': 'Two-way',
         'nexora.designer.button.navigatePage': 'Navigate',
-        'nexora.designer.button.navigateNone': 'None'
+        'nexora.designer.button.navigateNone': 'None',
+        'nexora.designer.assets.drawer': 'Assets Drawer',
+        'nexora.designer.assets.import': 'Import Image / Audio',
+        'nexora.designer.assets.imageAsset': 'Image Asset',
+        'nexora.designer.assets.noneCustom': 'None / Custom URL'
     }
 };
 

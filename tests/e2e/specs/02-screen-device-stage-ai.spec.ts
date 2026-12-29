@@ -1,6 +1,6 @@
 // R2 屏幕开发页 / R5 设备添加页 / R6 舞台预览 / R9 AI 聊天
 // 需求来源：PPT 第 1 页红框 2、5、6；第 2 页；REBUILD_PLAN 7.2、7.5、7.6、7.9
-import {test, expect, tid, shot, selectTab} from '../helpers/nexora';
+import {test, expect, tid, shot, selectTab, openApp} from '../helpers/nexora';
 
 test.describe('R2 屏幕开发页', () => {
     test('R2-01 标签顺序为「AI 聊天｜代码｜屏幕」，不存在「造型」「声音」标签', async ({app, page}) => {
@@ -172,15 +172,15 @@ test.describe('R9 AI 聊天', () => {
         }
     });
 
-    test('R9-03 发送一条消息后出现用户消息与回复', async ({app, page}, testInfo) => {
-        void app;
+    test('R9-03 发送一条消息后出现用户消息与回复', async ({page}, testInfo) => {
+        await openApp(page, '/?mock=1');
         await selectTab(page, 'ai');
         await tid(page, 'ai-chat-input').fill('在主页面添加一个温度显示标签');
         await tid(page, 'ai-send-button').click();
-        await expect(page.locator('[data-testid="ai-message-user"]').first()).toBeVisible({timeout: 20_000});
+        await expect(page.locator('[data-testid="ai-message-list"] [data-role="user"]').first()).toBeVisible({timeout: 20_000});
         await page.waitForTimeout(3000);
         await shot(page, testInfo, '15-ai-chat-reply');
-        expect(await page.locator('[data-testid="ai-message-assistant"]').count()).toBeGreaterThan(0);
+        expect(await page.locator('[data-testid="ai-message-list"] [data-role="assistant"]').count()).toBeGreaterThan(1);
     });
 
     test.fixme('R9-04 AI 生成 ProjectPatch 变更预览 → 应用 → 一次撤销全部还原（P4）', async () => {});

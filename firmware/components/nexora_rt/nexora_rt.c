@@ -2,8 +2,10 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "freertos/timers.h"
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "esp_random.h"
 #include "esp_system.h"
@@ -11,6 +13,27 @@
 
 static SemaphoreHandle_t s_lvgl_mutex;
 static int s_lock_depth;
+static portMUX_TYPE s_sched_mux = portMUX_INITIALIZER_UNLOCKED;
+static uint32_t s_active_tasks;
+
+#define NEXORA_RT_MAX_TIMERS 16
+#define NEXORA_RT_DEFAULT_STACK 4096
+#define NEXORA_RT_DEFAULT_PRIO (tskIDLE_PRIORITY + 2)
+
+typedef struct {
+    nexora_rt_task_fn_t fn;
+    void *arg;
+} nexora_rt_task_ctx_t;
+
+typedef struct {
+    TimerHandle_t handle;
+    nexora_rt_task_fn_t fn;
+    void *arg;
+    bool periodic;
+    bool active;
+} nexora_rt_timer_slot_t;
+
+static nexora_rt_timer_slot_t s_timers[NEXORA_RT_MAX_TIMERS];
 
 void nexora_rt_init(void) {
     if (s_lvgl_mutex == NULL) {
@@ -31,6 +54,155 @@ void nexora_rt_lvgl_unlock(void) {
     if (s_lvgl_mutex == NULL) return;
     s_lock_depth--;
     xSemaphoreGiveRecursive(s_lvgl_mutex);
+}
+
+bool nexora_rt_ui_lock(int timeout_ms) {
+    return nexora_rt_lvgl_lock(timeout_ms);
+}
+
+void nexora_rt_ui_unlock(void) {
+    nexora_rt_lvgl_unlock();
+}
+
+static void nexora_rt_task_trampoline(void *param) {
+    nexora_rt_task_ctx_t *ctx = (nexora_rt_task_ctx_t *)param;
+    nexora_rt_task_fn_t fn = ctx ? ctx->fn : NULL;
+    void *arg = ctx ? ctx->arg : NULL;
+    free(ctx);
+    if (fn != NULL) {
+        fn(arg);
+    }
+    portENTER_CRITICAL(&s_sched_mux);
+    if (s_active_tasks > 0) s_active_tasks--;
+    portEXIT_CRITICAL(&s_sched_mux);
+    vTaskDelete(NULL);
+}
+
+bool nexora_rt_spawn_task(const char *name, nexora_rt_task_fn_t fn, void *arg, uint32_t stack_bytes, int priority) {
+    if (fn == NULL) return false;
+    nexora_rt_init();
+    nexora_rt_task_ctx_t *ctx = (nexora_rt_task_ctx_t *)calloc(1, sizeof(nexora_rt_task_ctx_t));
+    if (ctx == NULL) return false;
+    ctx->fn = fn;
+    ctx->arg = arg;
+    uint32_t stack = stack_bytes >= 2048 ? stack_bytes : NEXORA_RT_DEFAULT_STACK;
+    UBaseType_t prio = priority > 0 ? (UBaseType_t)priority : (UBaseType_t)NEXORA_RT_DEFAULT_PRIO;
+    if (prio >= configMAX_PRIORITIES) prio = configMAX_PRIORITIES - 1;
+    portENTER_CRITICAL(&s_sched_mux);
+    s_active_tasks++;
+    portEXIT_CRITICAL(&s_sched_mux);
+    BaseType_t ok = xTaskCreate(
+        nexora_rt_task_trampoline,
+        name != NULL ? name : "nx_task",
+        stack,
+        ctx,
+        prio,
+        NULL
+    );
+    if (ok != pdPASS) {
+        portENTER_CRITICAL(&s_sched_mux);
+        if (s_active_tasks > 0) s_active_tasks--;
+        portEXIT_CRITICAL(&s_sched_mux);
+        free(ctx);
+        return false;
+    }
+    return true;
+}
+
+static void nexora_rt_timer_cb(TimerHandle_t xTimer) {
+    int slot_idx = (int)(intptr_t)pvTimerGetTimerID(xTimer);
+    if (slot_idx < 0 || slot_idx >= NEXORA_RT_MAX_TIMERS) return;
+    nexora_rt_task_fn_t fn = NULL;
+    void *arg = NULL;
+    bool one_shot = false;
+    portENTER_CRITICAL(&s_sched_mux);
+    if (s_timers[slot_idx].active) {
+        fn = s_timers[slot_idx].fn;
+        arg = s_timers[slot_idx].arg;
+        one_shot = !s_timers[slot_idx].periodic;
+        if (one_shot) s_timers[slot_idx].active = false;
+    }
+    portEXIT_CRITICAL(&s_sched_mux);
+    if (fn != NULL) {
+        nexora_rt_spawn_task("nx_tmr", fn, arg, NEXORA_RT_DEFAULT_STACK, NEXORA_RT_DEFAULT_PRIO);
+    }
+    if (one_shot) {
+        xTimerDelete(xTimer, 0);
+        portENTER_CRITICAL(&s_sched_mux);
+        s_timers[slot_idx].handle = NULL;
+        portEXIT_CRITICAL(&s_sched_mux);
+    }
+}
+
+static int nexora_rt_schedule_internal(uint32_t ms, bool periodic, nexora_rt_task_fn_t fn, void *arg) {
+    if (fn == NULL) return -1;
+    nexora_rt_init();
+    int slot = -1;
+    portENTER_CRITICAL(&s_sched_mux);
+    for (int i = 0; i < NEXORA_RT_MAX_TIMERS; i++) {
+        if (!s_timers[i].active && s_timers[i].handle == NULL) {
+            s_timers[i].active = true;
+            s_timers[i].fn = fn;
+            s_timers[i].arg = arg;
+            s_timers[i].periodic = periodic;
+            slot = i;
+            break;
+        }
+    }
+    portEXIT_CRITICAL(&s_sched_mux);
+    if (slot < 0) return -1;
+
+    TickType_t ticks = pdMS_TO_TICKS(ms);
+    if (ticks == 0) ticks = 1;
+    TimerHandle_t h = xTimerCreate(
+        periodic ? "nx_per" : "nx_once",
+        ticks,
+        periodic ? pdTRUE : pdFALSE,
+        (void *)(intptr_t)slot,
+        nexora_rt_timer_cb
+    );
+    if (h == NULL || xTimerStart(h, 0) != pdPASS) {
+        if (h != NULL) xTimerDelete(h, 0);
+        portENTER_CRITICAL(&s_sched_mux);
+        s_timers[slot].active = false;
+        s_timers[slot].handle = NULL;
+        portEXIT_CRITICAL(&s_sched_mux);
+        return -1;
+    }
+    portENTER_CRITICAL(&s_sched_mux);
+    s_timers[slot].handle = h;
+    portEXIT_CRITICAL(&s_sched_mux);
+    return slot;
+}
+
+bool nexora_rt_schedule_once(uint32_t delay_ms, nexora_rt_task_fn_t fn, void *arg) {
+    return nexora_rt_schedule_internal(delay_ms, false, fn, arg) >= 0;
+}
+
+int nexora_rt_schedule_periodic(uint32_t period_ms, nexora_rt_task_fn_t fn, void *arg) {
+    return nexora_rt_schedule_internal(period_ms, true, fn, arg);
+}
+
+void nexora_rt_cancel_scheduled(int timer_id) {
+    if (timer_id < 0 || timer_id >= NEXORA_RT_MAX_TIMERS) return;
+    TimerHandle_t h = NULL;
+    portENTER_CRITICAL(&s_sched_mux);
+    h = s_timers[timer_id].handle;
+    s_timers[timer_id].active = false;
+    s_timers[timer_id].handle = NULL;
+    portEXIT_CRITICAL(&s_sched_mux);
+    if (h != NULL) {
+        xTimerStop(h, 0);
+        xTimerDelete(h, 0);
+    }
+}
+
+uint32_t nexora_rt_active_tasks(void) {
+    uint32_t n = 0;
+    portENTER_CRITICAL(&s_sched_mux);
+    n = s_active_tasks;
+    portEXIT_CRITICAL(&s_sched_mux);
+    return n;
 }
 
 void nexora_rt_delay_ms(uint32_t ms) {

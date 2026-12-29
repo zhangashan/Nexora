@@ -297,3 +297,92 @@
     overflow: auto;
     background-color: $ui-primary;
 }
+
+.web-flash-box {
+    display: flex;
+    flex-direction: column;
+    gap: 0.375rem;
+    padding: 0.5rem;
+    border-bottom: 1px solid $ui-tertiary;
+    background-color: $ui-white;
+    flex-shrink: 0;
+}
+
+.web-flash-header {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.375rem;
+}
+
+.web-flash-title {
+    font-weight: 600;
+    font-size: 0.75rem;
+    color: $text-primary;
+}
+
+.web-flash-phase {
+    padding: 0.1rem 0.45rem;
+    border-radius: 0.75rem;
+    background-color: $ui-secondary;
+    border: 1px solid $ui-tertiary;
+    font-size: 0.6875rem;
+    color: $text-primary;
+}
+
+.web-flash-hint {
+    font-size: 0.6875rem;
+    color: $red-tertiary;
+}
+
+.web-flash-slots {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+}
+
+.web-flash-slot {
+    display: flex;
+    align-items: center;
+    gap: 0.375rem;
+    font-size: 0.75rem;
+}
+
+.web-flash-slot-name {
+    width: 6.5rem;
+    font-weight: 500;
+    color: $text-primary;
+}
+
+.web-flash-addr {
+    width: 5.25rem;
+    font-family: "Menlo", "Consolas", monospace;
+}
+
+.web-flash-file-name {
+    color: $text-primary-transparent;
+    font-size: 0.6875rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.web-flash-status {
+    font-size: 0.6875rem;
+    color: $text-primary;
+    padding-top: 0.125rem;
+}
+
+.file-button {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    overflow: hidden;
+}
+
+.file-button input {
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    cursor: pointer;
+}

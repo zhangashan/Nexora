@@ -1,4 +1,5 @@
 import type { EventBinding, NexoraProject, UiWidget, UiWidgetStyle } from "@nexora/core-model";
+import { imageAssetSymbol } from "./assetsAndDebugEmitter.js";
 import { handlerSymbol, uiSymbol } from "./normalize.js";
 import { emitComponentManifest } from "./toolchainLock.js";
 import { escapeCString, hexColorToRgb24, MappedCodeBuilder, toBool, toNumber, type EmittedFile } from "./utils.js";
@@ -7,6 +8,7 @@ const CREATE: Record<string, string> = {
   label: "lv_label_create",
   button: "lv_button_create",
   image: "lv_image_create",
+  icon: "lv_image_create",
   image_button: "lv_imagebutton_create",
   led: "lv_led_create",
   switch: "lv_switch_create",
@@ -144,6 +146,7 @@ export function emitUiComponent(project: NexoraProject): EmittedFile[] {
   const srcPath = "firmware/components/nexora_ui/nexora_ui.c";
   const sb = new MappedCodeBuilder(srcPath);
   sb.line('#include "nexora_ui.h"');
+  sb.line('#include "nexora_assets.h"');
   sb.line("#include <stddef.h>");
   sb.line("");
   const uiEvents = project.logic.events.filter(isUiEvent);
@@ -284,6 +287,37 @@ export function emitUiComponent(project: NexoraProject): EmittedFile[] {
           case "list":
             if (typeof pr.items === "string") for (const item of pr.items.split("\n")) L("lv_label_set_text(lv_label_create(" + w + "), " + q(item) + ")");
             break;
+          case "image":
+          case "icon": {
+            const refId =
+              widget.assetRefs[0] ??
+              (typeof pr.assetId === "string" ? pr.assetId : undefined) ??
+              (typeof pr.src === "string" ? pr.src : undefined);
+            const imgAsset = refId
+              ? project.assets.entries.find(
+                  (a) => (a.kind === "image" || a.kind === "icon") && (a.id === refId || a.relativePath === refId)
+                )
+              : undefined;
+            if (imgAsset) {
+              call("lv_image_set_src", "&" + imageAssetSymbol(imgAsset.id));
+            }
+            break;
+          }
+          case "image_button": {
+            const refId =
+              widget.assetRefs[0] ??
+              (typeof pr.assetId === "string" ? pr.assetId : undefined) ??
+              (typeof pr.src === "string" ? pr.src : undefined);
+            const imgAsset = refId
+              ? project.assets.entries.find(
+                  (a) => (a.kind === "image" || a.kind === "icon") && (a.id === refId || a.relativePath === refId)
+                )
+              : undefined;
+            if (imgAsset) {
+              L("lv_imagebutton_set_src(" + w + ", LV_IMAGEBUTTON_STATE_RELEASED, NULL, &" + imageAssetSymbol(imgAsset.id) + ", NULL)");
+            }
+            break;
+          }
           case "container":
             if (pr.scrollable === false) call("lv_obj_set_scrollable", "false");
             break;

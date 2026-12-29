@@ -1,5 +1,5 @@
 #pragma once
-/* Nexora 固定运行库（最小版）：LVGL 递归锁、延时、日志、运行时长。 */
+/* Nexora 固定运行库：LVGL 递归锁、非阻塞任务调度器、延时、日志、运行时长。 */
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -8,10 +8,21 @@
 extern "C" {
 #endif
 
+typedef void (*nexora_rt_task_fn_t)(void *arg);
+
 void nexora_rt_init(void);
 /* 递归锁：任何访问 LVGL 的代码都必须持有。timeout_ms < 0 表示一直等待。 */
 bool nexora_rt_lvgl_lock(int timeout_ms);
 void nexora_rt_lvgl_unlock(void);
+/* UI 互斥锁别名，与 nexora_rt_lvgl_lock / unlock 等价。 */
+bool nexora_rt_ui_lock(int timeout_ms);
+void nexora_rt_ui_unlock(void);
+/* 非阻塞任务调度：在独立 FreeRTOS 任务中运行耗时逻辑，绝不阻塞 LVGL 刷新。 */
+bool nexora_rt_spawn_task(const char *name, nexora_rt_task_fn_t fn, void *arg, uint32_t stack_bytes, int priority);
+bool nexora_rt_schedule_once(uint32_t delay_ms, nexora_rt_task_fn_t fn, void *arg);
+int nexora_rt_schedule_periodic(uint32_t period_ms, nexora_rt_task_fn_t fn, void *arg);
+void nexora_rt_cancel_scheduled(int timer_id);
+uint32_t nexora_rt_active_tasks(void);
 /* 延时至少一个 tick；若调用方持有 LVGL 锁，等待期间临时释放。 */
 void nexora_rt_delay_ms(uint32_t ms);
 void nexora_rt_yield(void);

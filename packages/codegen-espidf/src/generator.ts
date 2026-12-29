@@ -11,7 +11,8 @@ import {
   type ProjectDiagnostic,
 } from "@nexora/core-model";
 import { emitAssetsComponent, emitDebugAgentComponent } from "./assetsAndDebugEmitter.js";
-import { emitBspComponent } from "./bspEmitter.js";
+import { emitBspComponent, SUPPORTED_TOUCH_CONTROLLERS } from "./bspEmitter.js";
+import { emitDriversComponent } from "./driverSources.js";
 import { emitLogicComponent } from "./logicEmitter.js";
 import { importLegacyIr } from "./legacyImport.js";
 import { normalizeProjectForCodegen } from "./normalize.js";
@@ -78,11 +79,17 @@ export interface PlannedEspIdfOutput {
 function collectGapWarnings(project: NexoraProject): ProjectDiagnostic[] {
   const out: ProjectDiagnostic[] = [];
   // 中文文本已由 projectFilesEmitter 启用 CONFIG_LV_FONT_SOURCE_HAN_SANS_SC_16_CJK，并由 uiEmitter 为控件设置该字体，不再告警。
+  // 图片/音频资源已由 assetsAndDebugEmitter 转为 C 常量数组与 LVGL 图片描述符嵌入固件，不再发出资源未嵌入告警。
   if (project.hardware.display.touch?.enabled) {
-    out.push({ code: "CODEGEN_TOUCH_DRIVER_MISSING", severity: "warning", message: "已启用触摸，但生成器尚未生成触摸驱动与 LVGL 输入设备", path: "hardware.display.touch" });
-  }
-  if (project.assets.entries.length) {
-    out.push({ code: "CODEGEN_ASSETS_NOT_EMBEDDED", severity: "warning", message: "资源目前只生成描述表，尚未嵌入图片或字体数据", path: "assets" });
+    const tc = (project.hardware.display.touch.controller ?? "").trim().toUpperCase();
+    if (!(SUPPORTED_TOUCH_CONTROLLERS as readonly string[]).includes(tc)) {
+      out.push({
+        code: "CODEGEN_TOUCH_DRIVER_MISSING",
+        severity: "warning",
+        message: `未知触摸控制器 ${tc || "(empty)"}，当前支持 XPT2046 / CST816 / GT911`,
+        path: "hardware.display.touch",
+      });
+    }
   }
   const ic = project.hardware.display.driverIc.trim().toUpperCase();
   if (!["ST7789", "ILI9341", "ST7796", "SSD1306"].includes(ic)) {
@@ -122,6 +129,7 @@ export function planEspIdfProjectFiles(
     files = [
       ...emitTopLevelProjectFiles(project),
       ...emitRuntimeComponent(),
+      ...emitDriversComponent(),
       ...emitBspComponent(project),
       ...emitUiComponent(project),
       ...emitLogicComponent(project, backendDiagnostics),

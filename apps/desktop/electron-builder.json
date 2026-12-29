@@ -1,0 +1,89 @@
+{
+  "$schema": "https://raw.githubusercontent.com/electron-userland/electron-builder/master/packages/app-builder-lib/scheme.json",
+  "appId": "io.nexora.desktop",
+  "productName": "Nexora",
+  "copyright": "Copyright © Nexora contributors (AGPL-3.0-only)",
+  "directories": {
+    "output": "release",
+    "buildResources": "assets"
+  },
+  "asar": true,
+  "asarUnpack": [
+    "**/node_modules/serialport/**",
+    "**/node_modules/@serialport/**",
+    "**/node_modules/node-gyp-build/**",
+    "**/node_modules/debug/**",
+    "**/node_modules/ms/**",
+    "**/*.node"
+  ],
+  "files": [
+    "lib/**/*",
+    "package.json",
+    "assets/**/*",
+    "!**/*.map",
+    "!**/node_modules/@nexora/**"
+  ],
+  "extraResources": [
+    {
+      "from": "../gui/build",
+      "to": "gui-build",
+      "filter": [
+        "**/*"
+      ]
+    },
+    {
+      "from": "../../scripts/windows",
+      "to": "scripts/windows",
+      "filter": [
+        "**/*"
+      ]
+    },
+    {
+      "from": "../../toolchain.lock.json",
+      "to": "toolchain.lock.json"
+    }
+  ],
+  "npmRebuild": false,
+  "nodeGypRebuild": false,
+  "buildDependenciesFromSource": false,
+  "win": {
+    "icon": "assets/icon.ico",
+    "target": [
+      {
+        "target": "nsis",
+        "arch": [
+          "x64"
+        ]
+      },
+      {
+        "target": "portable",
+        "arch": [
+          "x64"
+        ]
+      }
+    ],
+    "artifactName": "Nexora-${version}-win-${arch}.${ext}"
+  },
+  "nsis": {
+    "oneClick": false,
+    "perMachine": false,
+    "allowToChangeInstallationDirectory": true,
+    "allowElevation": true,
+    "createDesktopShortcut": true,
+    "createStartMenuShortcut": true,
+    "shortcutName": "Nexora",
+    "uninstallDisplayName": "Nexora",
+    "installerLanguages": [
+      "zh_CN",
+      "en_US"
+    ],
+    "language": "2052",
+    "displayLanguageSelector": false,
+    "deleteAppDataOnUninstall": false,
+    "artifactName": "Nexora-${version}-win-x64-setup.${ext}"
+  },
+  "portable": {
+    "artifactName": "Nexora-${version}-win-x64-portable.exe",
+    "unpackDirName": "NexoraPortable"
+  }
+}

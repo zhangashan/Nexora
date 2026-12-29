@@ -1,4 +1,4 @@
-// 代码模式文件树：logic / user/（可编辑） / generated/（由 @nexora/codegen-espidf 真实生成，只读）。
+// 代码模式文件树：logic（可编辑并双向同步回积木） / user/（可编辑） / generated/（由 @nexora/codegen-espidf 真实生成，只读）。
 
 const C_TYPES = {
     bool: 'bool',
@@ -83,7 +83,7 @@ const DEFAULT_USER_MAIN = [
     ''
 ].join('\n');
 
-export const buildFileGroups = (project, generatedFiles, userDrafts) => {
+export const buildFileGroups = (project, generatedFiles, userDrafts, logicDraft) => {
     const hasGenArg = Array.isArray(generatedFiles);
     const hasDrafts = Boolean(userDrafts);
     const drafts = userDrafts || {};
@@ -105,6 +105,7 @@ export const buildFileGroups = (project, generatedFiles, userDrafts) => {
                 relPath: rel,
                 name: rel,
                 editable: true,
+                syncable: false,
                 content: content === null ? '' : content,
                 savedContent: savedContent === null ? '' : savedContent
             };
@@ -119,6 +120,7 @@ export const buildFileGroups = (project, generatedFiles, userDrafts) => {
             relPath: 'src/user_main.c',
             name: 'src/user_main.c',
             editable: true,
+            syncable: false,
             content: Object.prototype.hasOwnProperty.call(drafts, id) ? drafts[id] : DEFAULT_USER_MAIN,
             savedContent: DEFAULT_USER_MAIN
         });
@@ -134,23 +136,37 @@ export const buildFileGroups = (project, generatedFiles, userDrafts) => {
             relPath: rel,
             name: rel,
             editable: false,
+            syncable: false,
             content: typeof f.content === 'string' ? f.content : null
         };
     }));
 
     const realLogic = genFiles.find(f => f.name.endsWith('nexora_logic.c') && typeof f.content === 'string');
-    const logicContent = realLogic ? realLogic.content : buildLogicPreview(project);
+    const logicSavedContent = realLogic ? realLogic.content : buildLogicPreview(project);
+    const logicContent = typeof logicDraft === 'string' ? logicDraft : logicSavedContent;
 
     return [
-        {id: 'logic', files: [{id: 'logic/nx_logic.c', name: 'nx_logic.c', editable: false, content: logicContent}]},
+        {
+            id: 'logic',
+            files: [{
+                id: 'logic/nx_logic.c',
+                name: 'nx_logic.c',
+                editable: hasGenArg,
+                syncable: true,
+                content: logicContent,
+                savedContent: logicSavedContent
+            }]
+        },
         {id: 'user', files: userFiles},
         {id: 'generated', files: genFiles}
     ];
 };
 
 export const pickInitialFile = groups => {
-    const gen = (groups.find(g => g.id === 'generated') || {files: []}).files;
-    if (gen.length > 0 && typeof gen[0].content === 'string') return gen[0];
-    const logic = (groups.find(g => g.id === 'logic') || {files: []}).files;
-    return logic[0] || null;
+    const gen = groups.find(g => g.id === 'generated');
+    if (gen && gen.files.length > 0) return gen.files[0];
+    const logic = groups.find(g => g.id === 'logic');
+    if (logic && logic.files.length > 0) return logic.files[0];
+    const first = groups.find(g => g.files.length > 0);
+    return first ? first.files[0] : null;
 };

@@ -1,0 +1,63 @@
+{
+  "id": "nexora.sample.dht-relay",
+  "name": "DHT22 温湿度与继电器联动扩展",
+  "version": "1.0.0",
+  "nexoraVersion": ">=0.2.0",
+  "author": "Nexora Ecosystem",
+  "description": "提供 DHT22 温湿度传感器采集与单路继电器阈值联动控制积木，支持 ESP32 / ESP32-S3 的 ESP-IDF C 代码生成。",
+  "entry": "index.js",
+  "permissions": [
+    "gpio",
+    "peripheral",
+    "blocks",
+    "codegen"
+  ],
+  "contributions": {
+    "boards": [
+      "esp32-s3",
+      "esp32"
+    ],
+    "peripherals": [
+      {
+        "id": "dht22",
+        "name": "DHT22 温湿度传感器",
+        "category": "sensor",
+        "pins": ["DATA"],
+        "description": "单总线数字温湿度传感器（-40~80°C，0~100%RH）"
+      },
+      {
+        "id": "relay-1ch",
+        "name": "单路继电器模块",
+        "category": "actuator",
+        "pins": ["IN"],
+        "description": "支持高/低电平触发的单路继电器控制模块，可与温湿度阈值联动"
+      }
+    ],
+    "blocks": [
+      {
+        "opcode": "dhtRelay_readTemp",
+        "text": "读取 DHT22 [PIN] 温度 (°C)",
+        "category": "sensor",
+        "description": "从指定 GPIO 读取 DHT22 当前摄氏温度"
+      },
+      {
+        "opcode": "dhtRelay_readHumidity",
+        "text": "读取 DHT22 [PIN] 相对湿度 (%)",
+        "category": "sensor",
+        "description": "从指定 GPIO 读取 DHT22 当前相对湿度"
+      },
+      {
+        "opcode": "dhtRelay_setRelay",
+        "text": "设置继电器 [PIN] 为 [STATE]",
+        "category": "actuator",
+        "description": "控制指定 GPIO 上连接的单路继电器吸合或断开"
+      },
+      {
+        "opcode": "dhtRelay_autoControl",
+        "text": "当 DHT22 [DHT_PIN] 温度高于 [THRESHOLD] °C 时开启继电器 [RELAY_PIN]",
+        "category": "control",
+        "description": "基于温度阈值自动联动继电器开关"
+      }
+    ]
+  }
+}

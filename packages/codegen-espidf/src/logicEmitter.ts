@@ -294,14 +294,15 @@ class Ctx {
   }
   /** 赋给变量的 C 语句 */
   store(v: ProjectVariable, x: unknown, def = 0): string {
-    if (v.type === "string") return "nexora_rt_strcpy(" + v.cSymbol + ", sizeof(" + v.cSymbol + "), " + this.str(x) + ");";
-    if (v.type === "bool") return v.cSymbol + " = " + this.bool(x, def !== 0) + ";";
+    const persist = v.persistent ? " " + nvsSaveFnSymbol(v) + "();" : "";
+    if (v.type === "string") return "nexora_rt_strcpy(" + v.cSymbol + ", sizeof(" + v.cSymbol + "), " + this.str(x) + ");" + persist;
+    if (v.type === "bool") return v.cSymbol + " = " + this.bool(x, def !== 0) + ";" + persist;
     if (v.type === "int32" || v.type === "enum") {
-      if (!exprRef(x) && v.type === "enum" && typeof x === "string" && v.enumValues?.includes(x)) return v.cSymbol + " = " + v.enumValues.indexOf(x) + ";";
-      return v.cSymbol + " = " + this.int(x, def) + ";";
+      if (!exprRef(x) && v.type === "enum" && typeof x === "string" && v.enumValues?.includes(x)) return v.cSymbol + " = " + v.enumValues.indexOf(x) + ";" + persist;
+      return v.cSymbol + " = " + this.int(x, def) + ";" + persist;
     }
-    if (!exprRef(x) && v.type === "color") return v.cSymbol + " = " + formatCInitialValue("color", x) + ";";
-    return assign(v, this.expr(x, def));
+    if (!exprRef(x) && v.type === "color") return v.cSymbol + " = " + formatCInitialValue("color", x) + ";" + persist;
+    return assign(v, this.expr(x, def)) + persist;
   }
 }
 
@@ -492,7 +493,7 @@ function emitBody(c: Ctx, n: IrNode, ind: string) {
     case "ctrl.forever": return body("while (true)", true);
     case "ctrl.repeat": {
       const i = "_nx_i" + c.tmp++;
-      return body("for (int32_t " + i + " = 0, " + i + "_n = " + c.int(p.times, 10) + "; " + i + " < " + i + "_n; " + i + "++)");
+      return body("for (int32_t " + i + " = 0, " + i + "_n = " + c.int(p.times, 10) + "; " + i + " < " + i + "_n; " + i + "++)", true);
     }
     case "ctrl.delay_ms":
       out("nexora_rt_delay_ms((uint32_t)nx_clamp(" + c.expr(p.ms, 1000) + ", 0, 86400000));");
@@ -503,8 +504,9 @@ function emitBody(c: Ctx, n: IrNode, ind: string) {
     case "var.set": return out(c.store(V(), p.value));
     case "var.change": {
       const v = c.num(t ?? p.varId);
-      if (v.type === "int32" || v.type === "enum") return out(v.cSymbol + " = nexora_rt_iadd(" + v.cSymbol + ", " + c.int(p.delta, 1) + ");");
-      return out(assign(v, v.cSymbol + " + (" + c.expr(p.delta, 1) + ")"));
+      const persist = v.persistent ? " " + nvsSaveFnSymbol(v) + "();" : "";
+      if (v.type === "int32" || v.type === "enum") return out(v.cSymbol + " = nexora_rt_iadd(" + v.cSymbol + ", " + c.int(p.delta, 1) + ");" + persist);
+      return out(assign(v, v.cSymbol + " + (" + c.expr(p.delta, 1) + ")") + persist);
     }
     case "ui.set_text": {
       const w = W();
@@ -653,7 +655,7 @@ function emitBindings(c: Ctx): { code: string[]; attach: string[]; pre: Map<stri
       if (tr.invert) r = "!(" + r + ")";
       if (tr.offset !== undefined) r = "((" + r + ") - " + formatCInitialValue("float32", tr.offset) + ")";
       if (tr.scale !== undefined) r = "nexora_rt_safe_div(" + r + ", " + formatCInitialValue("float32", tr.scale) + ")";
-      code.push("static void nx_writeback" + id + "(lv_event_t *e) { (void)e; " + assign(v, r) + " }");
+      code.push("static void nx_writeback" + id + "(lv_event_t *e) { (void)e; " + assign(v, r) + (v.persistent ? " " + nvsSaveFnSymbol(v) + "();" : "") + " }");
       attach.push("lv_obj_add_event_cb(" + sym + ", nx_writeback" + id + ", LV_EVENT_VALUE_CHANGED, NULL);");
       pre.set(w.id, [...(pre.get(w.id) ?? []), "nx_writeback" + id + "(e);"]);
     }
@@ -662,8 +664,156 @@ function emitBindings(c: Ctx): { code: string[]; attach: string[]; pre: Map<stri
   return { code, attach, pre };
 }
 
+
+const BLOCKING_IR_OPS = new Set([
+  "ctrl.forever",
+  "ctrl.repeat_until",
+  "ctrl.wait_until",
+  "ctrl.delay_ms",
+  "device.buzzer",
+  "ctrl.repeat",
+]);
+
+function isSubtreeBlocking(
+  project: NexoraProject,
+  nodes: Map<string, IrNode>,
+  fns: Map<string, CustomFnMeta>,
+  rootId: string | undefined,
+  visited = new Set<string>()
+): boolean {
+  if (!rootId || visited.has(rootId)) return false;
+  visited.add(rootId);
+  const n = nodes.get(rootId);
+  if (!n) return false;
+  if (BLOCKING_IR_OPS.has(n.op)) return true;
+  if (n.op === "fn.call") {
+    const fnName = S(n.params?.name);
+    const meta = fnName ? fns.get(fnName) : undefined;
+    if (meta) {
+      const fnKids = Array.isArray(meta.node.params?.body) ? (meta.node.params?.body as string[]) : childIds(project, meta.node);
+      for (const kid of fnKids) {
+        if (isSubtreeBlocking(project, nodes, fns, kid, visited)) return true;
+      }
+    }
+  }
+  const p = n.params ?? {};
+  const listFields = [p.body, p.thenChildren, p.elseChildren, n.children];
+  for (const field of listFields) {
+    if (Array.isArray(field)) {
+      for (const cid of field) {
+        if (typeof cid === "string" && isSubtreeBlocking(project, nodes, fns, cid, visited)) return true;
+      }
+    }
+  }
+  for (const cid of childIds(project, n)) {
+    if (isSubtreeBlocking(project, nodes, fns, cid, visited)) return true;
+  }
+  return false;
+}
+
+function nvsKeyForVar(v: ProjectVariable, index: number): string {
+  // ESP-IDF NVS key 最长 15 字节
+  const base = sanitizeCIdentifier(v.cSymbol).slice(0, 10);
+  return ("nv" + index + "_" + base).slice(0, 15);
+}
+
+function nvsSaveFnSymbol(v: ProjectVariable): string {
+  return "nexora_nvs_save_" + v.cSymbol;
+}
+
+function emitNvsPersistenceHelpers(sb: MappedCodeBuilder, persistentVars: ProjectVariable[]): void {
+  if (persistentVars.length === 0) return;
+  sb.line('#define NEXORA_NVS_NAMESPACE "nexora_vars"');
+  sb.line("");
+  for (const v of persistentVars) {
+    if (v.type === "string") {
+      sb.line("static char s_nvs_prev_" + v.cSymbol + "[NEXORA_STR_CAP];");
+    } else {
+      sb.line("static " + variableTypeToCType(v.type) + " s_nvs_prev_" + v.cSymbol + ";");
+    }
+  }
+  sb.line("");
+  for (let i = 0; i < persistentVars.length; i++) {
+    const v = persistentVars[i];
+    const key = nvsKeyForVar(v, i);
+    const prev = "s_nvs_prev_" + v.cSymbol;
+    sb.line("__attribute__((unused)) static void " + nvsSaveFnSymbol(v) + "(void) {");
+    if (v.type === "string") {
+      sb.line("    if (strcmp(" + prev + ", " + v.cSymbol + ") == 0) return;");
+    } else {
+      sb.line("    if (" + prev + " == " + v.cSymbol + ") return;");
+    }
+    sb.line("    nvs_handle_t h = 0;");
+    sb.line('    if (nvs_open(NEXORA_NVS_NAMESPACE, NVS_READWRITE, &h) != ESP_OK) return;');
+    if (v.type === "bool") {
+      sb.line('    if (nvs_set_u8(h, "' + key + '", ' + v.cSymbol + " ? 1U : 0U) == ESP_OK && nvs_commit(h) == ESP_OK) {");
+      sb.line("        " + prev + " = " + v.cSymbol + ";");
+      sb.line("    }");
+    } else if (v.type === "int32" || v.type === "enum") {
+      sb.line('    if (nvs_set_i32(h, "' + key + '", ' + v.cSymbol + ") == ESP_OK && nvs_commit(h) == ESP_OK) {");
+      sb.line("        " + prev + " = " + v.cSymbol + ";");
+      sb.line("    }");
+    } else if (v.type === "color") {
+      sb.line('    if (nvs_set_u32(h, "' + key + '", ' + v.cSymbol + ") == ESP_OK && nvs_commit(h) == ESP_OK) {");
+      sb.line("        " + prev + " = " + v.cSymbol + ";");
+      sb.line("    }");
+    } else if (v.type === "float32") {
+      sb.line("    uint32_t bits = 0;");
+      sb.line("    memcpy(&bits, &" + v.cSymbol + ", sizeof(bits));");
+      sb.line('    if (nvs_set_u32(h, "' + key + '", bits) == ESP_OK && nvs_commit(h) == ESP_OK) {');
+      sb.line("        " + prev + " = " + v.cSymbol + ";");
+      sb.line("    }");
+    } else if (v.type === "string") {
+      sb.line('    if (nvs_set_str(h, "' + key + '", ' + v.cSymbol + ") == ESP_OK && nvs_commit(h) == ESP_OK) {");
+      sb.line("        memcpy(" + prev + ", " + v.cSymbol + ", sizeof(" + prev + "));");
+      sb.line("    }");
+    }
+    sb.line("    nvs_close(h);");
+    sb.line("}");
+  }
+  sb.line("");
+  sb.line("void nexora_vars_load_nvs(void) {");
+  sb.line("    nvs_handle_t h = 0;");
+  sb.line('    if (nvs_open(NEXORA_NVS_NAMESPACE, NVS_READWRITE, &h) == ESP_OK) {');
+  for (let i = 0; i < persistentVars.length; i++) {
+    const v = persistentVars[i];
+    const key = nvsKeyForVar(v, i);
+    if (v.type === "bool") {
+      sb.line('        { uint8_t val = 0; if (nvs_get_u8(h, "' + key + '", &val) == ESP_OK) ' + v.cSymbol + " = (val != 0); }");
+    } else if (v.type === "int32" || v.type === "enum") {
+      sb.line('        { int32_t val = 0; if (nvs_get_i32(h, "' + key + '", &val) == ESP_OK) ' + v.cSymbol + " = val; }");
+    } else if (v.type === "color") {
+      sb.line('        { uint32_t val = 0; if (nvs_get_u32(h, "' + key + '", &val) == ESP_OK) ' + v.cSymbol + " = val; }");
+    } else if (v.type === "float32") {
+      sb.line('        { uint32_t bits = 0; if (nvs_get_u32(h, "' + key + '", &bits) == ESP_OK) memcpy(&' + v.cSymbol + ", &bits, sizeof(float)); }");
+    } else if (v.type === "string") {
+      sb.line('        { size_t len = sizeof(' + v.cSymbol + '); if (nvs_get_str(h, "' + key + '", ' + v.cSymbol + ", &len) == ESP_OK) " + v.cSymbol + "[sizeof(" + v.cSymbol + ") - 1] = 0; }");
+    }
+  }
+  sb.line("        nvs_close(h);");
+  sb.line("    }");
+  for (const v of persistentVars) {
+    const prev = "s_nvs_prev_" + v.cSymbol;
+    if (v.type === "string") {
+      sb.line("    memcpy(" + prev + ", " + v.cSymbol + ", sizeof(" + prev + "));");
+    } else {
+      sb.line("    " + prev + " = " + v.cSymbol + ";");
+    }
+  }
+  sb.line("}");
+  sb.line("");
+  sb.line("void nexora_vars_save_nvs(void) {");
+  for (const v of persistentVars) {
+    sb.line("    " + nvsSaveFnSymbol(v) + "();");
+  }
+  sb.line("}");
+  sb.line("");
+}
+
 export function emitLogicComponent(project: NexoraProject, diagnostics: ProjectDiagnostic[] = []): EmittedFile[] {
-  const cmake = ["idf_component_register(", '    SRCS "nexora_logic.c"', '    INCLUDE_DIRS "include"', "    REQUIRES nexora_rt nexora_bsp nexora_ui", ")", ""].join("\n");
+  const persistentVars = project.logic.variables.filter((v) => v.persistent);
+  const logicRequires = ["nexora_rt", "nexora_drivers", "nexora_bsp", "nexora_ui", ...(persistentVars.length > 0 ? ["nvs_flash"] : [])];
+  const cmake = ["idf_component_register(", '    SRCS "nexora_logic.c"', '    INCLUDE_DIRS "include"', "    REQUIRES " + logicRequires.join(" "), ")", ""].join("\n");
   const events = (project.logic.events as CodegenEvent[]).filter((e) => e.enabled);
   const decl = (v: ProjectVariable) => (v.type === "string" ? "char " + v.cSymbol + "[NEXORA_STR_CAP]" : variableTypeToCType(v.type) + " " + v.cSymbol);
 
@@ -676,6 +826,10 @@ export function emitLogicComponent(project: NexoraProject, diagnostics: ProjectD
   hb.line("void nexora_logic_init(void);");
   hb.line("void nexora_logic_poll(void);");
   hb.line("void nexora_logic_sync_bindings(bool force);");
+  if (persistentVars.length > 0) {
+    hb.line("void nexora_vars_load_nvs(void);");
+    hb.line("void nexora_vars_save_nvs(void);");
+  }
   for (const ev of events) hb.line("void " + handlerSymbol(ev.id) + "(lv_event_t *e);");
   hb.raw('\n#ifdef __cplusplus\n}\n#endif');
   const header = hb.build();
@@ -683,7 +837,8 @@ export function emitLogicComponent(project: NexoraProject, diagnostics: ProjectD
   const srcPath = "firmware/components/nexora_logic/nexora_logic.c";
   const sb = new MappedCodeBuilder(srcPath);
   sb.raw([
-    '#include "nexora_logic.h"', '#include "nexora_bsp.h"', '#include "nexora_ui.h"', '#include "nexora_rt.h"',
+    '#include "nexora_logic.h"', '#include "nexora_bsp.h"', '#include "nexora_ui.h"', '#include "nexora_rt.h"', '#include "nexora_button.h"',
+    ...(persistentVars.length > 0 ? ['#include "nvs.h"', '#include "nvs_flash.h"'] : []),
     "#include <math.h>", "#include <stdio.h>", "#include <stdlib.h>", "#include <string.h>", "",
     "__attribute__((unused)) static float nx_clamp(float v, float lo, float hi) { return v < lo ? lo : v > hi ? hi : v; }",
 
@@ -691,6 +846,7 @@ export function emitLogicComponent(project: NexoraProject, diagnostics: ProjectD
   sb.line("");
   for (const v of project.logic.variables) sb.line(decl(v) + " = " + initValue(v) + ";");
   sb.line("");
+  emitNvsPersistenceHelpers(sb, persistentVars);
 
   const c = new Ctx(project, sb, diagnostics);
   c.stopAll = project.logic.ir.nodes.some((n) => n.op === "ctrl.stop" && (n.params?.scope ?? "all") === "all");
@@ -767,8 +923,44 @@ export function emitLogicComponent(project: NexoraProject, diagnostics: ProjectD
     sb.line("");
   }
 
-  const init: string[] = [...bindings.attach, "nexora_logic_sync_bindings(true);"];
+  const init: string[] = [
+    ...(persistentVars.length > 0 ? ["nexora_vars_load_nvs();"] : []),
+    ...bindings.attach,
+    "nexora_logic_sync_bindings(true);",
+  ];
   const poll: string[] = [];
+  let hasDebouncedButtons = false;
+
+  const registerDebouncedButton = (
+    cbPrefix: string,
+    gpio: number,
+    pull: "none" | "up" | "down",
+    activeLow: boolean,
+    debounceMs: number,
+    onPressStmt: string | null,
+    onReleaseStmt: string | null
+  ) => {
+    hasDebouncedButtons = true;
+    const pressFn = onPressStmt ? cbPrefix + "_on_press" : "NULL";
+    const relFn = onReleaseStmt ? cbPrefix + "_on_release" : "NULL";
+    if (onPressStmt) {
+      sb.line("static void " + pressFn + "(void *u) { (void)u; " + onPressStmt + " }");
+    }
+    if (onReleaseStmt) {
+      sb.line("static void " + relFn + "(void *u) { (void)u; " + onReleaseStmt + " }");
+    }
+    init.push(
+      "{ nexora_button_config_t _bcfg = { .gpio_num = " + gpio +
+      ", .active_low = " + activeLow +
+      ", .pull_up = " + (pull === "up") +
+      ", .pull_down = " + (pull === "down") +
+      ", .debounce_ms = " + Math.max(5, Math.min(1000, Math.round(debounceMs))) +
+      ", .on_press = " + pressFn +
+      ", .on_release = " + relFn +
+      ", .user_data = NULL }; nexora_button_register(&_bcfg); }"
+    );
+  };
+
   for (const ev of events) if (ev.nxMessage !== undefined) c.messages.set(ev.nxMessage, [...(c.messages.get(ev.nxMessage) ?? []), handlerSymbol(ev.id)]);
   for (const ev of events) {
     const h = handlerSymbol(ev.id);
@@ -778,30 +970,62 @@ export function emitLogicComponent(project: NexoraProject, diagnostics: ProjectD
     const report = (code: string, severity: "error" | "warning", message: string) =>
       diagnostics.push({ code, severity, message, targetId: blockId ?? ev.id, targetKind: blockId ? "block" : "event" });
 
-    sb.block({ irNodeId: root?.id, blockId, widgetId: ev.sourceKind === "widget" ? ev.sourceId : undefined, symbol: h }, () => {
-      sb.line("void " + h + "(lv_event_t *e) {");
-      sb.line("    (void)e;");
-      if (c.stopAll) sb.line("    if (s_nx_stopped) return;");
-      // 写回回调注册得比事件处理晚，这里先同步一次，保证脚本读到新值
-      if (ev.sourceKind === "widget" && lvglEventEnum(ev.eventType) === "LV_EVENT_VALUE_CHANGED") {
-        for (const l of bindings.pre.get(ev.sourceId ?? "") ?? []) sb.line("    if (e != NULL) " + l);
-      }
-      if (root) emitList(c, childIds(project, root), "    ");
-      sb.line("}");
-    });
+    const blocking = root ? isSubtreeBlocking(project, c.nodes, c.fns, root.id) : false;
+
+    if (blocking && root) {
+      sb.block({ irNodeId: root.id, blockId, widgetId: ev.sourceKind === "widget" ? ev.sourceId : undefined, symbol: h }, () => {
+        sb.line("static bool s_nx_task_running_" + h + ";");
+        sb.line("static void " + h + "_body(void) {");
+        if (c.stopAll) sb.line("    if (s_nx_stopped) return;");
+        emitList(c, childIds(project, root), "    ");
+        sb.line("}");
+        sb.line("static void " + h + "_worker(void *arg) {");
+        sb.line("    (void)arg;");
+        sb.line("    nexora_rt_ui_lock(-1);");
+        sb.line("    " + h + "_body();");
+        sb.line("    s_nx_task_running_" + h + " = false;");
+        sb.line("    nexora_rt_ui_unlock();");
+        sb.line("}");
+        sb.line("void " + h + "(lv_event_t *e) {");
+        sb.line("    (void)e;");
+        if (c.stopAll) sb.line("    if (s_nx_stopped) return;");
+        if (ev.sourceKind === "widget" && lvglEventEnum(ev.eventType) === "LV_EVENT_VALUE_CHANGED") {
+          for (const l of bindings.pre.get(ev.sourceId ?? "") ?? []) sb.line("    if (e != NULL) " + l);
+        }
+        sb.line("    if (s_nx_task_running_" + h + ") return;");
+        sb.line("    s_nx_task_running_" + h + " = true;");
+        const taskName = "nx_" + sanitizeCIdentifier(ev.id).slice(0, 12);
+        sb.line('    if (!nexora_rt_spawn_task("' + taskName + '", ' + h + "_worker, NULL, 4096, 3)) {");
+        sb.line("        s_nx_task_running_" + h + " = false;");
+        sb.line("    }");
+        sb.line("}");
+      });
+    } else {
+      sb.block({ irNodeId: root?.id, blockId, widgetId: ev.sourceKind === "widget" ? ev.sourceId : undefined, symbol: h }, () => {
+        sb.line("void " + h + "(lv_event_t *e) {");
+        sb.line("    (void)e;");
+        if (c.stopAll) sb.line("    if (s_nx_stopped) return;");
+        // 写回回调注册得比事件处理晚，这里先同步一次，保证脚本读到新值
+        if (ev.sourceKind === "widget" && lvglEventEnum(ev.eventType) === "LV_EVENT_VALUE_CHANGED") {
+          for (const l of bindings.pre.get(ev.sourceId ?? "") ?? []) sb.line("    if (e != NULL) " + l);
+        }
+        if (root) emitList(c, childIds(project, root), "    ");
+        sb.line("}");
+      });
+    }
     sb.line("");
 
     const hasBody = !!root && childIds(project, root).length > 0;
-    const pinOf = (id?: string) => {
+    const resolvePinAndPeriph = (id?: string) => {
       const per = project.hardware.peripherals.find((x) => x.id === id);
-      return project.hardware.pins.find((x) => x.id === (per ? per.pinIds[0] : id));
+      const pin = project.hardware.pins.find((x) => x.id === (per ? per.pinIds[0] : id));
+      return { per, pin };
     };
-    const edgeWatch = (gpio: number, edge: string) => {
-      const k = "s_nx_edge_" + h;
-      sb.line("static bool " + k + ";");
-      init.push(k + " = nexora_bsp_gpio_read(" + gpio + ");");
-      const fire = edge === "rising" ? "now" : edge === "falling" ? "!now" : "true";
-      poll.push("{ bool now = nexora_bsp_gpio_read(" + gpio + "); if (now != " + k + ") { " + k + " = now; if (" + fire + ") " + h + "(NULL); } }");
+    const edgeWatch = (gpio: number, pull: "none" | "up" | "down", edge: string, debounceMs: number) => {
+      const activeLow = edge === "falling" || (edge === "both" && pull === "up");
+      const onPress = h + "(NULL);";
+      const onRelease = edge === "both" ? h + "(NULL);" : null;
+      registerDebouncedButton("s_nx_btn_" + h, gpio, pull, activeLow, debounceMs, onPress, onRelease);
     };
     if (ev.eventType === "onBoot") init.push(h + "(NULL);");
     else if (ev.nxMessage !== undefined) continue;
@@ -821,8 +1045,8 @@ export function emitLogicComponent(project: NexoraProject, diagnostics: ProjectD
         report("CODEGEN_INVALID_IR_PARAM", "error", e instanceof Error ? e.message : String(e));
       }
     } else if (ev.eventType === "onGpioEdge") {
-      const pin = pinOf(ev.sourceId);
-      if (pin) edgeWatch(pin.gpio, ev.nxEdge ?? "rising");
+      const { per, pin } = resolvePinAndPeriph(ev.sourceId);
+      if (pin) edgeWatch(pin.gpio, pin.pull, ev.nxEdge ?? (pin.pull === "up" ? "falling" : "rising"), toNumber(per?.config.debounceMs, 30));
       else report("CODEGEN_INVALID_IR_PARAM", "error", "GPIO 边沿事件 " + ev.id + " 找不到引脚");
     } else if ((ev.sourceKind === "widget" || ev.sourceKind === "page") && lvglEventEnum(ev.eventType)) {
       if (ev.sourceKind === "page" && ev.eventType !== "onPageExit") {
@@ -831,13 +1055,61 @@ export function emitLogicComponent(project: NexoraProject, diagnostics: ProjectD
         if (entry?.id === ev.sourceId) init.push(h + "(NULL);");
       }
       if (ev.sourceKind === "widget" && !project.hardware.display.touch?.enabled) {
-        const pin = pinOf(ev.fallbackPinId);
-        if (pin) edgeWatch(pin.gpio, pin.pull === "up" ? "falling" : "rising");
+        const { per, pin } = resolvePinAndPeriph(ev.fallbackPinId);
+        if (pin) edgeWatch(pin.gpio, pin.pull, pin.pull === "up" ? "falling" : "rising", toNumber(per?.config.debounceMs, 30));
         else report("CODEGEN_NO_TOUCH_INPUT", "warning", "事件「" + ev.name + "」依赖屏幕触摸，但未启用触摸，真机上无法触发");
       }
     } else if (hasBody) {
       report("CODEGEN_UNSUPPORTED_EVENT", "error", "代码生成器不支持事件类型 " + ev.eventType + "（" + ev.id + "）");
     }
+  }
+
+  // 实体 GPIO 按键外设直接绑定（支持触发控件点击事件或页面切换）
+  const sortedPages = [...project.ui.pages].sort((a, b) => a.order - b.order);
+  for (const per of project.hardware.peripherals) {
+    if (per.kind !== "gpio_input") continue;
+    const pin = project.hardware.pins.find((x) => x.id === per.pinIds[0]);
+    if (!pin) continue;
+    const cfg = per.config ?? {};
+    const targetWidgetId = S(cfg.targetWidgetId);
+    const targetPageId = S(cfg.targetPageId);
+    const action = S(cfg.action);
+    const activeLow = cfg.activeLow === true || (cfg.activeLow !== false && (cfg.activeHigh === false || pin.pull === "up"));
+    const debounceMs = toNumber(cfg.debounceMs, 30);
+    const cbPrefix = "s_nx_pbtn_" + sanitizeCIdentifier(per.id);
+    if (targetWidgetId && c.widgets.has(targetWidgetId)) {
+      registerDebouncedButton(
+        cbPrefix,
+        pin.gpio,
+        pin.pull,
+        activeLow,
+        debounceMs,
+        "lv_obj_send_event(" + uiSymbol(targetWidgetId) + ", LV_EVENT_CLICKED, NULL);",
+        null
+      );
+    } else if (targetPageId && c.pages.has(targetPageId)) {
+      registerDebouncedButton(
+        cbPrefix,
+        pin.gpio,
+        pin.pull,
+        activeLow,
+        debounceMs,
+        "nexora_ui_switch_page(" + uiSymbol(targetPageId) + ");",
+        null
+      );
+    } else if ((action === "navigate_next" || action === "navigate_prev") && sortedPages.length > 1) {
+      const syms = sortedPages.map((pg) => uiSymbol(pg.id));
+      const delta = action === "navigate_prev" ? sortedPages.length - 1 : 1;
+      const bodyStmt =
+        "lv_obj_t *pages[] = { " + syms.join(", ") + " }; " +
+        "lv_obj_t *cur = lv_screen_active(); " +
+        "for (size_t i = 0; i < " + syms.length + "; i++) { if (pages[i] == cur) { nexora_ui_switch_page(pages[(i + " + delta + ") % " + syms.length + "]); break; } }";
+      registerDebouncedButton(cbPrefix, pin.gpio, pin.pull, activeLow, debounceMs, bodyStmt, null);
+    }
+  }
+
+  if (hasDebouncedButtons) {
+    poll.unshift("nexora_button_poll_all(nexora_rt_millis());");
   }
 
   sb.line("void nexora_logic_init(void) {");
@@ -846,6 +1118,7 @@ export function emitLogicComponent(project: NexoraProject, diagnostics: ProjectD
   sb.line("");
   sb.line("void nexora_logic_poll(void) {");
   for (const l of poll) sb.line("    " + l);
+  if (persistentVars.length > 0) sb.line("    nexora_vars_save_nvs();");
   sb.line("    nexora_logic_sync_bindings(false);");
   sb.line("}");
   const src = sb.build();

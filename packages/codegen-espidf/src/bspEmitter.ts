@@ -97,6 +97,17 @@ function resolveI2cDisplayParams(project: NexoraProject): {
  * - SSD1306 (I2C OLED 单色)
  * 严格从 project.hardware 读取全部引脚与参数，零硬编码 GPIO。
  */
+
+export const SUPPORTED_TOUCH_CONTROLLERS = ["XPT2046", "CST816", "CST816S", "CST816D", "CST816T", "GT911"] as const;
+
+export function resolveTouchControllerEnum(controller?: string): string {
+  const c = (controller ?? "").trim().toUpperCase();
+  if (c === "XPT2046") return "NEXORA_TOUCH_CTRL_XPT2046";
+  if (c === "CST816" || c === "CST816S" || c === "CST816D" || c === "CST816T") return "NEXORA_TOUCH_CTRL_CST816";
+  if (c === "GT911") return "NEXORA_TOUCH_CTRL_GT911";
+  return "NEXORA_TOUCH_CTRL_NONE";
+}
+
 export function emitBspComponent(project: NexoraProject): EmittedFile[] {
   const { display, buses, peripherals } = project.hardware;
   const driverIcUpper = display.driverIc.trim().toUpperCase();
@@ -125,12 +136,34 @@ export function emitBspComponent(project: NexoraProject): EmittedFile[] {
   const touchBus = touch?.busId ? buses.find((b) => b.id === touch.busId) : undefined;
   const touchInt = findPin(project, touch?.intPinId);
   const touchRst = findPin(project, touch?.rstPinId);
+  const touchCtrlEnum = touch?.enabled ? resolveTouchControllerEnum(touch.controller) : "NEXORA_TOUCH_CTRL_NONE";
+  const touchIsSpi = touchCtrlEnum === "NEXORA_TOUCH_CTRL_XPT2046";
+  const touchIsI2c = touchCtrlEnum === "NEXORA_TOUCH_CTRL_CST816" || touchCtrlEnum === "NEXORA_TOUCH_CTRL_GT911";
+  const touchPinParam = (key: string, idx: number): PinAssignment | undefined => {
+    const pid = typeof touchBus?.params[key] === "string" ? (touchBus.params[key] as PinId) : touchBus?.pinIds[idx];
+    return findPin(project, pid);
+  };
+  const touchSda = touchIsI2c ? touchPinParam("sdaPinId", 0) : undefined;
+  const touchScl = touchIsI2c ? touchPinParam("sclPinId", 1) : undefined;
+  const touchMosi = touchIsSpi ? (touchPinParam("mosiPinId", 0) ?? pinMosi) : undefined;
+  const touchMiso = touchIsSpi ? touchPinParam("misoPinId", 1) : undefined;
+  const touchSclk = touchIsSpi ? (touchPinParam("sclkPinId", 2) ?? pinSclk) : undefined;
+  const touchCs = touchIsSpi ? (touchPinParam("csPinId", 3) ?? findPin(project, (touch as unknown as { csPinId?: PinId })?.csPinId)) : undefined;
+  const touchI2cAddr = touchIsI2c
+    ? toNumber(touchBus?.params.address, touchCtrlEnum === "NEXORA_TOUCH_CTRL_GT911" ? 0x5d : 0x15)
+    : 0;
+  const touchFreqHz = toNumber(touchBus?.params.freqHz, touchIsSpi ? 2_000_000 : 400_000);
+  const touchSpiHost = touchBus?.host ?? spiBus?.host ?? "SPI2_HOST";
+  const touchI2cHost = touchBus?.host ?? "I2C_NUM_0";
+  const touchBusShared = touchIsSpi
+    ? (!isSsd1306 && touchSpiHost === (spiBus?.host ?? "SPI2_HOST"))
+    : (isSsd1306 && i2cParams != null && touchI2cHost === i2cParams.host);
 
   const cmakeContent = [
     "idf_component_register(",
     '    SRCS "nexora_bsp.c"',
     '    INCLUDE_DIRS "include"',
-    "    REQUIRES driver esp_lcd esp_timer esp_adc",
+    "    REQUIRES driver esp_lcd esp_timer esp_adc nexora_drivers",
     ")",
     "",
   ].join("\n");
@@ -216,6 +249,16 @@ export function emitBspComponent(project: NexoraProject): EmittedFile[] {
   hb.line(`#define NEXORA_TOUCH_MIRROR_X         (${touch?.mirrorX ? 1 : 0})`);
   hb.line(`#define NEXORA_TOUCH_MIRROR_Y         (${touch?.mirrorY ? 1 : 0})`);
   hb.line(`#define NEXORA_TOUCH_MAX_POINTS       (${touch?.maxTouchPoints ?? 1})`);
+  hb.line(`#define NEXORA_TOUCH_CTRL_ENUM        (${touchCtrlEnum})`);
+  hb.line(`#define NEXORA_TOUCH_FREQ_HZ          (${Math.round(touchFreqHz)})`);
+  hb.line(`#define NEXORA_TOUCH_I2C_ADDR         (0x${Math.round(touchI2cAddr).toString(16).toUpperCase()})`);
+  hb.line(`#define NEXORA_TOUCH_BUS_SHARED       (${touchBusShared ? 1 : 0})`);
+  emitPinMacro("NEXORA_TOUCH_PIN_SDA", touchSda);
+  emitPinMacro("NEXORA_TOUCH_PIN_SCL", touchScl);
+  emitPinMacro("NEXORA_TOUCH_PIN_MOSI", touchMosi);
+  emitPinMacro("NEXORA_TOUCH_PIN_MISO", touchMiso);
+  emitPinMacro("NEXORA_TOUCH_PIN_SCLK", touchSclk);
+  emitPinMacro("NEXORA_TOUCH_PIN_CS", touchCs);
   hb.line("");
 
   for (const periph of peripherals) {
@@ -240,6 +283,7 @@ export function emitBspComponent(project: NexoraProject): EmittedFile[] {
   hb.line("");
   hb.line("esp_err_t nexora_bsp_init(void);");
   hb.line("lv_display_t *nexora_bsp_get_display(void);");
+  hb.line("lv_indev_t *nexora_bsp_get_indev(void);");
   hb.line("void nexora_bsp_set_backlight(bool on);");
   hb.line("esp_err_t nexora_bsp_gpio_write(int gpio_num, bool level);");
   hb.line("bool nexora_bsp_gpio_read(int gpio_num);");
@@ -263,7 +307,10 @@ export function emitBspComponent(project: NexoraProject): EmittedFile[] {
   const srcPath = "firmware/components/nexora_bsp/nexora_bsp.c";
   const sb = new MappedCodeBuilder(srcPath);
   sb.line('#include "nexora_bsp.h"');
+  sb.line('#include "nexora_touch.h"');
   sb.line('#include "driver/gpio.h"');
+  if (touchIsI2c && !isSsd1306) sb.line('#include "driver/i2c_master.h"');
+  if (touchIsSpi && isSsd1306) sb.line('#include "driver/spi_master.h"');
   if (isSsd1306) {
     sb.line('#include "driver/i2c_master.h"');
     sb.line('#include "esp_lcd_panel_io.h"');
@@ -302,6 +349,7 @@ export function emitBspComponent(project: NexoraProject): EmittedFile[] {
   sb.line('static const char *TAG = "nexora_bsp";');
   sb.line("static esp_lcd_panel_handle_t s_panel_handle = NULL;");
   sb.line("static lv_display_t *s_lvgl_disp = NULL;");
+  sb.line("static lv_indev_t *s_lvgl_indev = NULL;");
   sb.line("");
   sb.line("static uint32_t nexora_lvgl_tick_ms(void) {");
   sb.line("    return (uint32_t)(esp_timer_get_time() / 1000);");
@@ -525,6 +573,61 @@ static void nexora_lvgl_flush_cb(lv_display_t *disp, const lv_area_t *area, uint
   sb.line("    return ESP_OK;");
   sb.line("}");
   sb.line("");
+  sb.raw(`
+#if NEXORA_TOUCH_ENABLED
+static void nexora_lvgl_touch_read_cb(lv_indev_t *indev, lv_indev_data_t *data) {
+    (void)indev;
+    nexora_touch_point_t pt;
+    if (nexora_touch_read(&pt) && pt.pressed) {
+        data->point.x = pt.x;
+        data->point.y = pt.y;
+        data->state = LV_INDEV_STATE_PRESSED;
+    } else {
+        data->state = LV_INDEV_STATE_RELEASED;
+    }
+}
+
+static esp_err_t nexora_bsp_init_touch(void) {
+    nexora_touch_config_t tcfg = {
+        .controller = NEXORA_TOUCH_CTRL_ENUM,
+        .spi_host = ${touchIsSpi ? touchSpiHost : "0"},
+        .spi_mosi_gpio = NEXORA_TOUCH_PIN_MOSI,
+        .spi_miso_gpio = NEXORA_TOUCH_PIN_MISO,
+        .spi_sclk_gpio = NEXORA_TOUCH_PIN_SCLK,
+        .spi_cs_gpio = NEXORA_TOUCH_PIN_CS,
+        .spi_freq_hz = NEXORA_TOUCH_FREQ_HZ,
+        .i2c_host = ${touchIsI2c ? touchI2cHost : "0"},
+        .i2c_sda_gpio = NEXORA_TOUCH_PIN_SDA,
+        .i2c_scl_gpio = NEXORA_TOUCH_PIN_SCL,
+        .i2c_addr = NEXORA_TOUCH_I2C_ADDR,
+        .i2c_freq_hz = NEXORA_TOUCH_FREQ_HZ,
+        .bus_already_init = NEXORA_TOUCH_BUS_SHARED != 0,
+        .int_gpio = NEXORA_TOUCH_PIN_INT,
+        .rst_gpio = NEXORA_TOUCH_PIN_RST,
+        .hor_res = NEXORA_DISP_HOR_RES,
+        .ver_res = NEXORA_DISP_VER_RES,
+        .rotation = NEXORA_DISP_ROTATION,
+        .swap_xy = NEXORA_TOUCH_SWAP_XY != 0,
+        .mirror_x = NEXORA_TOUCH_MIRROR_X != 0,
+        .mirror_y = NEXORA_TOUCH_MIRROR_Y != 0,
+    };
+    esp_err_t err = nexora_touch_init(&tcfg);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "Touch init returned %s (%s)", esp_err_to_name(err), NEXORA_TOUCH_CONTROLLER);
+        return err;
+    }
+    s_lvgl_indev = lv_indev_create();
+    if (s_lvgl_indev == NULL) return ESP_ERR_NO_MEM;
+    lv_indev_set_type(s_lvgl_indev, LV_INDEV_TYPE_POINTER);
+    lv_indev_set_read_cb(s_lvgl_indev, nexora_lvgl_touch_read_cb);
+    if (s_lvgl_disp != NULL) {
+        lv_indev_set_display(s_lvgl_indev, s_lvgl_disp);
+    }
+    ESP_LOGI(TAG, "LVGL pointer indev ready (%s on %s)", NEXORA_TOUCH_CONTROLLER, NEXORA_TOUCH_BUS_HOST);
+    return ESP_OK;
+}
+#endif
+`);
   sb.line("esp_err_t nexora_bsp_init(void) {");
   sb.line("    lv_init();");
   sb.line("    lv_tick_set_cb(nexora_lvgl_tick_ms);");
@@ -534,7 +637,7 @@ static void nexora_lvgl_flush_cb(lv_display_t *disp, const lv_area_t *area, uint
     sb.line("    ESP_ERROR_CHECK(nexora_bsp_init_display_spi());");
   }
   sb.line("#if NEXORA_TOUCH_ENABLED");
-  sb.line('    ESP_LOGI(TAG, "Touch controller configured: %s on %s", NEXORA_TOUCH_CONTROLLER, NEXORA_TOUCH_BUS_HOST);');
+  sb.line("    ESP_ERROR_CHECK(nexora_bsp_init_touch());");
   sb.line("#endif");
   sb.line("    ESP_ERROR_CHECK(nexora_bsp_init_peripherals());");
   sb.line("    return ESP_OK;");
@@ -542,6 +645,10 @@ static void nexora_lvgl_flush_cb(lv_display_t *disp, const lv_area_t *area, uint
   sb.line("");
   sb.line("lv_display_t *nexora_bsp_get_display(void) {");
   sb.line("    return s_lvgl_disp;");
+  sb.line("}");
+  sb.line("");
+  sb.line("lv_indev_t *nexora_bsp_get_indev(void) {");
+  sb.line("    return s_lvgl_indev;");
   sb.line("}");
   sb.line("");
   sb.raw(`void nexora_bsp_set_backlight(bool on) {

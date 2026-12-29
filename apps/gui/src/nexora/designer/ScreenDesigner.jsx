@@ -4,7 +4,9 @@ import bindAll from 'lodash.bindall';
 
 import {dispatchPatch, setActivePage, setSelection, useProject} from '../core';
 import ScreenRenderer from '../screen-render/ScreenRenderer.jsx';
+import AssetDrawer from './AssetDrawer.jsx';
 import BindingEditor from './BindingEditor.jsx';
+import {buildSelectImageAssetActions} from './asset-ops';
 import ColorInput from './ColorInput.jsx';
 import CommitInput from './CommitInput.jsx';
 import Field from './PropertyField.jsx';
@@ -112,9 +114,11 @@ class ScreenDesigner extends React.Component {
             'handleWindowMouseMove',
             'handleWindowMouseUp',
             'handleKeyDown',
-            'handleZoomChange'
+            'handleZoomChange',
+            'handleToggleAssets',
+            'handleImageAssetSelect'
         ]);
-        this.state = {zoom: 1, drag: null};
+        this.state = {zoom: 1, drag: null, showAssets: false};
     }
 
     componentDidMount () {
@@ -210,6 +214,17 @@ class ScreenDesigner extends React.Component {
 
     handleZoomChange (e) {
         this.setState({zoom: Number(e.target.value)});
+    }
+
+    handleToggleAssets () {
+        this.setState(prev => ({showAssets: !prev.showAssets}));
+    }
+
+    handleImageAssetSelect (e) {
+        const selected = this.getSelected();
+        if (!selected) return;
+        const actions = buildSelectImageAssetActions(selected, e.target.value);
+        if (actions.length) dispatchPatch(actions);
     }
 
     // ---------- 画布拖动 ----------
@@ -727,8 +742,29 @@ class ScreenDesigner extends React.Component {
         }
 
         if (type === 'image') {
+            const assets = this.props.project && this.props.project.assets;
+            const entries = (assets && assets.entries) || [];
+            const imageAssets = entries.filter(a => a.kind === 'image');
             return (
                 <React.Fragment>
+                    <Field label="图片资源">
+                        <select
+                            data-testid="designer-prop-asset-id"
+                            style={inputStyle}
+                            value={props.assetId || ''}
+                            onChange={this.handleImageAssetSelect}
+                        >
+                            <option value="">{'无 / 自定义路径'}</option>
+                            {imageAssets.map(a => (
+                                <option
+                                    key={a.id}
+                                    value={a.id}
+                                >
+                                    {a.name}
+                                </option>
+                            ))}
+                        </select>
+                    </Field>
                     <Field label="图片路径">
                         <CommitInput
                             field="src"
@@ -967,7 +1003,9 @@ class ScreenDesigner extends React.Component {
         const pages = sortedPages(project);
         const page = this.getPage();
         const selected = this.getSelected();
-        const {zoom, drag} = this.state;
+        const {zoom, drag, showAssets} = this.state;
+        const assetEntries = (project && project.assets && project.assets.entries) || [];
+        const extraFiles = (project && project.extraFiles) || null;
 
         if (!page) {
             return <div data-testid="designer-screen-designer">{'没有页面'}</div>;
@@ -1081,6 +1119,8 @@ class ScreenDesigner extends React.Component {
                                             }}
                                         >
                                             <ScreenRenderer
+                                                assets={assetEntries}
+                                                extraFiles={extraFiles}
                                                 mode="design"
                                                 page={p}
                                                 scale={THUMB_WIDTH / (p.width || 240)}
@@ -1105,6 +1145,13 @@ class ScreenDesigner extends React.Component {
                         })}
                     </div>
                 </div>
+
+                {showAssets ? (
+                    <AssetDrawer
+                        entries={assetEntries}
+                        extraFiles={extraFiles}
+                    />
+                ) : null}
 
                 {/* 中间：画布编辑区 */}
                 <div
@@ -1135,6 +1182,14 @@ class ScreenDesigner extends React.Component {
                             </button>
                         ))}
                         <span style={{flex: 1}} />
+                        <button
+                            data-active={showAssets ? 'true' : 'false'}
+                            data-testid="designer-assets-toggle"
+                            style={Object.assign({}, buttonStyle(showAssets ? 'primary' : 'default'), {marginRight: 8})}
+                            onClick={this.handleToggleAssets}
+                        >
+                            {`资源 (${assetEntries.length})`}
+                        </button>
                         <span style={{fontSize: 12, marginRight: 6}}>{'缩放'}</span>
                         <select
                             data-testid="designer-zoom"
@@ -1179,6 +1234,8 @@ class ScreenDesigner extends React.Component {
                             }}
                         >
                             <ScreenRenderer
+                                assets={assetEntries}
+                                extraFiles={extraFiles}
                                 mode="design"
                                 overlay={this.renderOverlay(page, previewWidget)}
                                 page={displayPage}
@@ -1220,6 +1277,10 @@ class ScreenDesigner extends React.Component {
 
 ScreenDesigner.propTypes = {
     project: PropTypes.shape({
+        assets: PropTypes.shape({
+            entries: PropTypes.arrayOf(PropTypes.shape({}))
+        }),
+        extraFiles: PropTypes.objectOf(PropTypes.string),
         logic: PropTypes.shape({
             variables: PropTypes.arrayOf(PropTypes.shape({}))
         })

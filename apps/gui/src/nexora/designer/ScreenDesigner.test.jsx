@@ -4,6 +4,7 @@ import {mount} from 'enzyme';
 import {createBlankProject} from '@nexora/contracts';
 import {getProjectState, loadProjectState} from '../core';
 import ScreenDesigner from './ScreenDesigner.jsx';
+import {addAssetToProject, createAssetEntry} from './asset-ops';
 import {COMMON_WIDGET_TYPES} from './page-ops';
 
 const makeProjectWithVars = () => {
@@ -111,6 +112,35 @@ describe('designer/ScreenDesigner', () => {
 
         const currentPage = getProjectState().project.ui.pages[1];
         expect(currentPage.widgets[0].props.navigatePageId).toBe(targetPageId);
+        wrapper.unmount();
+    });
+
+    test('支持展开资源抽屉并在属性面板为图片控件选择已导入图片资源', () => {
+        const entry = createAssetEntry({
+            id: 'asset_img_hero',
+            name: 'hero.png',
+            kind: 'image',
+            mimeType: 'image/png',
+            ext: 'png',
+            sizeBytes: 512,
+            dataUrl: 'data:image/png;base64,AAAA'
+        });
+        addAssetToProject(entry, 'AAAA');
+
+        const wrapper = mount(<ScreenDesigner />);
+        expect(wrapper.find('[data-testid="designer-asset-drawer"]').length).toBe(0);
+        wrapper.find('[data-testid="designer-assets-toggle"]').simulate('click');
+        expect(wrapper.find('[data-testid="designer-asset-drawer"]').length).toBe(1);
+
+        wrapper.find('[data-testid="designer-add-image"]').simulate('click');
+        wrapper.find('[data-testid="designer-prop-asset-id"]').simulate('change', {
+            target: {value: 'asset_img_hero'}
+        });
+
+        const imgWidget = getProjectState().project.ui.pages[0].widgets[0];
+        expect(imgWidget.props.assetId).toBe('asset_img_hero');
+        expect(imgWidget.assetRefs).toEqual(['asset_img_hero']);
+        expect(wrapper.find('[data-testid="designer-canvas-area"] img').prop('src')).toBe('data:image/png;base64,AAAA');
         wrapper.unmount();
     });
 });
