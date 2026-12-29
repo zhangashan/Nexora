@@ -1,4 +1,11 @@
-import type { AiChatRequest, AiHostService, HostRegistrar } from "@nexora/contracts";
+import {
+  DATA_STORE_KEYS,
+  HostError,
+  type AiChatRequest,
+  type AiHostService,
+  type DataStore,
+  type HostRegistrar,
+} from "@nexora/contracts";
 import type { AiProfileId, AiProviderProfile } from "@nexora/core-model";
 import {
   DefaultAiProviderConfigService,
@@ -19,7 +26,7 @@ import { InMemorySecretStore as MemorySecretStore } from "@nexora/ai-assistant";
  * host-service ai 域：实现契约 AiHostService（packages/contracts/src/ai.ts）。
  * - 模型请求由本机服务端发起，渲染进程不直接持有明文密钥。
  * - 密钥只写不读：setKey / hasKey / deleteKey；优先使用架构提供的内部 secretStore（safeStorage），未提供时退回内存。
- * - Profile 持久化默认内存，可由架构注入文件存储（不得包含明文密钥）。
+ * - Profile 优先持久化到 host 内部 dataStore（DATA_STORE_KEYS.aiProfiles），未提供时退回内存（绝不保存明文密钥）。
  * - chat 立即返回 requestId，内容经 ai.chunk / ai.done 推送；AI 只返回 proposedPatch，由前端预览确认后应用。
  */
 
@@ -54,10 +61,91 @@ function createSecretStore(host: HostRegistrar): AiSecretStore {
   };
 }
 
+function createProfileStorage(host: HostRegistrar): AiProfileStorageAdapter {
+  let dataStore: DataStore | null = null;
+  try {
+    dataStore = host.getInternal("dataStore");
+  } catch {
+    dataStore = null;
+  }
+  if (!dataStore) return new InMemoryProfileStorage();
+  const store = dataStore;
+  return {
+    async loadProfiles(): Promise<AiProviderProfile[]> {
+      const saved = await store.read<AiProviderProfile[]>(DATA_STORE_KEYS.aiProfiles);
+      if (!Array.isArray(saved)) return [];
+      return saved.map((p) => sanitizeAiProfileForStorage(p));
+    },
+    async saveProfiles(profiles: AiProviderProfile[]): Promise<void> {
+      const sanitized = profiles.map((p) => sanitizeAiProfileForStorage(p));
+      await store.write(DATA_STORE_KEYS.aiProfiles, sanitized);
+    },
+  };
+}
+
+function buildProjectContextPrompt(req: AiChatRequest): string {
+  const sections: string[] = [];
+  const project = req.project;
+  const opts = req.context ?? { ui: true, blocks: true, hardware: true, variables: true };
+
+  if (project) {
+    const metaName = project.meta?.name ?? "未命名项目";
+    sections.push(`项目名称：${metaName}`);
+
+    if (opts.ui && project.ui?.pages) {
+      const pagesSummary = project.ui.pages.map((p) => ({
+        id: p.id,
+        name: p.name,
+        widgets: (p.widgets ?? []).slice(0, 40).map((w) => ({
+          id: w.id,
+          name: w.name,
+          type: w.type,
+          x: w.x,
+          y: w.y,
+          width: w.width,
+          height: w.height,
+          props: w.props,
+        })),
+      }));
+      sections.push(`UI 页面与控件：\n${JSON.stringify(pagesSummary)}`);
+    }
+
+    if (opts.hardware && project.hardware) {
+      sections.push(`硬件配置：\n${JSON.stringify({
+        board: project.hardware.board,
+        display: project.hardware.display,
+        peripherals: project.hardware.peripherals,
+      })}`);
+    }
+
+    if (opts.variables && project.logic?.variables) {
+      sections.push(`变量列表：\n${JSON.stringify(project.logic.variables)}`);
+    }
+
+    if (opts.blocks && project.logic?.events) {
+      sections.push(`事件与积木数量：events=${project.logic.events.length}`);
+    }
+  }
+
+  if (req.recentDiagnostics && req.recentDiagnostics.length > 0) {
+    const diags = req.recentDiagnostics.slice(0, 20).map((d) => ({
+      severity: d.severity,
+      code: d.code,
+      message: d.message,
+      file: d.file,
+      line: d.line,
+    }));
+    sections.push(`近期诊断与编译报错：\n${JSON.stringify(diags)}`);
+  }
+
+  if (!sections.length) return "";
+  return `\n\n[当前项目上下文]\n${sections.join("\n\n")}`;
+}
+
 export function createAiHostService(host: HostRegistrar, options: AiHostServiceOptions = {}): AiHostService {
   const secrets = createSecretStore(host);
   const config = new DefaultAiProviderConfigService({
-    profileStorage: options.profileStorage ?? new InMemoryProfileStorage(),
+    profileStorage: options.profileStorage ?? createProfileStorage(host),
     secretStore: secrets,
     ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
   });
@@ -67,6 +155,11 @@ export function createAiHostService(host: HostRegistrar, options: AiHostServiceO
     const k = secrets.getSecret ? await secrets.getSecret(id) : undefined;
     return k ? [k] : [];
   };
+
+  host.onDispose?.(() => {
+    for (const controller of running.values()) controller.abort();
+    running.clear();
+  });
 
   const service: AiHostService = {
     profiles: {
@@ -78,7 +171,9 @@ export function createAiHostService(host: HostRegistrar, options: AiHostServiceO
         const clean = sanitizeAiProfileForStorage({ ...(profile as AiProviderProfile & { apiKey?: string }) });
         delete (clean as { apiKey?: string }).apiKey;
         const check = validateAiProviderProfile(clean);
-        if (!check.valid) throw new Error(check.errors.map((e) => `${e.field}: ${e.message}`).join("；"));
+        if (!check.valid) {
+          throw new HostError("INVALID_ARGUMENT", check.errors.map((e) => `${e.field}: ${e.message}`).join("；"));
+        }
         const saved = await config.saveProfile(clean);
         return { ...sanitizeAiProfileForStorage(saved), hasApiKey: await secrets.hasSecret(saved.id) };
       },
@@ -99,7 +194,7 @@ export function createAiHostService(host: HostRegistrar, options: AiHostServiceO
     },
     chat: async (req: AiChatRequest) => {
       const profile = await config.getProfile(req.profileId);
-      if (!profile) throw new Error("未配置 AI 模型");
+      if (!profile) throw new HostError("AI_NOT_CONFIGURED", "未配置 AI 模型");
       seq += 1;
       const requestId = `ai_req_${Date.now().toString(36)}_${seq}`;
       const controller = new AbortController();
@@ -111,11 +206,13 @@ export function createAiHostService(host: HostRegistrar, options: AiHostServiceO
         try {
           const adapter = getProviderAdapter(profile.protocol);
           const apiKey = secrets.getSecret ? await secrets.getSecret(profile.id) : undefined;
+          const baseSystemPrompt = buildEmbeddedSystemPrompt(profile.inference?.systemPrompt);
+          const contextSnippet = redactSecretsInText(buildProjectContextPrompt(req), known);
           const stream = adapter.streamChat({
             profile,
             apiKey,
             messages: req.messages.map((m) => ({ id: m.id, role: m.role, content: m.content, createdAt: m.createdAt })),
-            systemPrompt: buildEmbeddedSystemPrompt(profile.inference?.systemPrompt),
+            systemPrompt: baseSystemPrompt + contextSnippet,
             signal: controller.signal,
             ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
           });

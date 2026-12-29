@@ -2,8 +2,9 @@ import PropTypes from 'prop-types';
 import React from 'react';
 import classNames from 'classnames';
 
-import {dispatchPatch, getProjectState, undo} from '../core';
-import {MOCK_PROPOSAL, MOCK_REPLY_TEXT, createStreamPlayer, nextMessageId, tokenize} from './chatMock';
+import {bus, dispatchPatch, flushBlocks, getProjectState, undo} from '../core';
+import {buildProposalFromPatch, loadAiProfiles, startAiChatStream} from './aiClient';
+import {nextMessageId} from './chatMock';
 import styles from './ai-chat-tab.css';
 
 const CONTEXT_CHIPS = [
@@ -22,7 +23,7 @@ const SUGGESTIONS = [
 ];
 
 const WELCOME = '你好！我是 Nexora AI 助手。告诉我你想做什么，例如“在主页面加一个按钮”，' +
-    '我会生成变更预览，确认后才会修改项目。';
+    '我会生成结构化变更预览，确认后才会修改项目，并支持随时撤销。';
 
 const readContext = () => {
     try {
@@ -31,27 +32,49 @@ const readContext = () => {
         const pages = (project && project.ui && project.ui.pages) || [];
         const page = pages.find(p => p.id === s.activePageId) || pages[0];
         return {
+            project,
+            revision: typeof s.revision === 'number' ? s.revision : null,
             projectName: project && project.meta ? project.meta.name : '未命名项目',
             pageName: page ? page.name : '无页面',
             selectionCount: (s && s.selectedWidgetIds && s.selectedWidgetIds.length) || 0,
             canUndo: Boolean(s && s.canUndo)
         };
     } catch (e) {
-        return {projectName: '未命名项目', pageName: '主页面', selectionCount: 0, canUndo: false};
+        return {
+            project: null,
+            revision: null,
+            projectName: '未命名项目',
+            pageName: '主页面',
+            selectionCount: 0,
+            canUndo: false
+        };
     }
 };
 
+const createInitialSession = (id, title) => ({
+    id,
+    title,
+    messages: [{id: nextMessageId(), role: 'assistant', content: WELCOME, createdAt: new Date().toISOString()}],
+    proposal: null,
+    proposalState: 'pending',
+    rejected: {},
+    appliedPatchId: null
+});
+
 /**
- * AI 聊天标签页（P1 静态界面 + mock 流式演示）。
+ * AI 聊天标签页：接入真实 AI 后端（host.ai），支持流式输出、中断、结构化变更预览、应用补丁与撤销。
  * 默认导出，props 仅 {vm}。
  */
 class AiChatTab extends React.Component {
     constructor (props) {
         super(props);
+        const firstSession = createInitialSession('s1', '新对话');
         this.state = {
-            sessions: [{id: 's1', title: '新对话'}],
-            activeSessionId: 's1',
-            messages: [{id: nextMessageId(), role: 'assistant', content: WELCOME}],
+            profiles: [],
+            selectedProfileId: '',
+            sessions: [firstSession],
+            activeSessionId: firstSession.id,
+            messages: firstSession.messages,
             input: '',
             streaming: false,
             chips: {screen: true, widget: true, blocks: true, variables: true, hardware: true, errors: false},
@@ -59,9 +82,12 @@ class AiChatTab extends React.Component {
             proposalState: 'pending',
             rejected: {},
             appliedPatchId: null,
+            error: '',
             notice: ''
         };
-        this.player = null;
+        this.activeStream = null;
+        this.mounted = false;
+        this.unsubs = [];
         this.listRef = React.createRef();
         this.handleSend = this.handleSend.bind(this);
         this.handleStop = this.handleStop.bind(this);
@@ -71,10 +97,22 @@ class AiChatTab extends React.Component {
         this.handleUndo = this.handleUndo.bind(this);
         this.handleNewSession = this.handleNewSession.bind(this);
         this.handleSelectSession = this.handleSelectSession.bind(this);
+        this.handleProfileChange = this.handleProfileChange.bind(this);
         this.handleChipClick = this.handleChipClick.bind(this);
         this.handleItemToggle = this.handleItemToggle.bind(this);
         this.handleSuggestion = this.handleSuggestion.bind(this);
         this.handleSendClick = this.handleSendClick.bind(this);
+    }
+
+    componentDidMount () {
+        this.mounted = true;
+        this.refreshProfiles();
+        if (bus && typeof bus.on === 'function') {
+            this.unsubs.push(bus.on('ai.profiles.changed', profiles => {
+                if (!this.mounted || !Array.isArray(profiles)) return;
+                this.applyLoadedProfiles(profiles);
+            }));
+        }
     }
 
     componentDidUpdate () {
@@ -83,7 +121,51 @@ class AiChatTab extends React.Component {
     }
 
     componentWillUnmount () {
-        if (this.player) this.player.stop();
+        this.mounted = false;
+        if (this.activeStream) {
+            this.activeStream.cleanup();
+            this.activeStream = null;
+        }
+        this.unsubs.splice(0).forEach(off => off && off());
+    }
+
+    applyLoadedProfiles (profiles) {
+        const list = Array.isArray(profiles) ? profiles : [];
+        this.setState(prev => {
+            const stillExists = list.some(p => p.id === prev.selectedProfileId);
+            const fallback = list.find(p => p.isDefault) || list[0];
+            return {
+                profiles: list,
+                selectedProfileId: stillExists ? prev.selectedProfileId : (fallback ? fallback.id : '')
+            };
+        });
+    }
+
+    refreshProfiles () {
+        loadAiProfiles()
+            .then(list => {
+                if (this.mounted) this.applyLoadedProfiles(list);
+            })
+            .catch(() => null);
+    }
+
+    syncSessionSnapshot (nextPatch) {
+        this.setState(prev => {
+            const merged = {...prev, ...nextPatch};
+            const sessions = prev.sessions.map(s => (s.id === prev.activeSessionId ? {
+                ...s,
+                messages: merged.messages,
+                proposal: merged.proposal,
+                proposalState: merged.proposalState,
+                rejected: merged.rejected,
+                appliedPatchId: merged.appliedPatchId
+            } : s));
+            return {...nextPatch, sessions};
+        });
+    }
+
+    handleProfileChange (e) {
+        this.setState({selectedProfileId: e.target.value, error: ''});
     }
 
     handleInput (e) {
@@ -100,217 +182,301 @@ class AiChatTab extends React.Component {
     handleSend (text) {
         const content = (typeof text === 'string' ? text : this.state.input).trim();
         if (!content || this.state.streaming) return;
-        const userMsg = {id: nextMessageId(), role: 'user', content};
+
+        const profileId = this.state.selectedProfileId;
+        if (!profileId) {
+            this.setState({error: '尚未配置 AI 模型，请先在「AI 模型设置」中保存一个模型配置'});
+            return;
+        }
+
+        const now = new Date().toISOString();
+        const userMsg = {id: nextMessageId(), role: 'user', content, createdAt: now};
         const aiId = nextMessageId();
-        this.setState(prev => ({
-            messages: prev.messages.concat([userMsg, {id: aiId, role: 'assistant', content: '', streaming: true}]),
+        const historyForRequest = this.state.messages
+            .filter(m => m.content !== WELCOME)
+            .concat([userMsg])
+            .map(m => ({
+                id: m.id,
+                role: m.role,
+                content: m.content,
+                createdAt: m.createdAt || now
+            }));
+
+        const nextMessages = this.state.messages.concat([
+            userMsg,
+            {id: aiId, role: 'assistant', content: '', createdAt: now, streaming: true}
+        ]);
+
+        this.syncSessionSnapshot({
+            messages: nextMessages,
             input: '',
             streaming: true,
             proposal: null,
+            proposalState: 'pending',
+            rejected: {},
+            error: '',
             notice: ''
-        }));
-        const player = createStreamPlayer({
-            tokens: tokenize(MOCK_REPLY_TEXT),
-            intervalMs: 45,
-            onToken: token => {
-                this.setState(prev => ({
-                    messages: prev.messages.map(m => (m.id === aiId ? {...m, content: m.content + token} : m))
-                }));
-            },
-            onDone: ({stopped}) => {
-                this.player = null;
-                this.setState(prev => ({
-                    streaming: false,
-                    messages: prev.messages.map(m => (m.id === aiId ? {...m, streaming: false, stopped} : m)),
-                    proposal: stopped ? null : MOCK_PROPOSAL,
-                    proposalState: 'pending',
-                    rejected: {}
-                }));
-            }
         });
-        this.player = player;
-        player.start();
+
+        const {chips, activeSessionId} = this.state;
+        const contextOptions = {
+            ui: Boolean(chips.screen || chips.widget),
+            blocks: Boolean(chips.blocks),
+            hardware: Boolean(chips.hardware),
+            variables: Boolean(chips.variables)
+        };
+
+        const flushPromise = typeof flushBlocks === 'function' ?
+            Promise.resolve(flushBlocks()).catch(() => null) :
+            Promise.resolve();
+
+        flushPromise.then(() => {
+            if (!this.mounted) return;
+            const snap = readContext();
+            const stream = startAiChatStream({
+                profileId,
+                sessionId: activeSessionId,
+                messages: historyForRequest,
+                project: snap.project || null,
+                context: contextOptions,
+                onChunk: delta => {
+                    if (!this.mounted || !delta) return;
+                    this.setState(prev => ({
+                        messages: prev.messages.map(m => (m.id === aiId ? {...m, content: m.content + delta} : m))
+                    }));
+                },
+                onDone: payload => {
+                    this.activeStream = null;
+                    if (!this.mounted) return;
+                    const status = payload && payload.status;
+                    if (status === 'error') {
+                        const errMsg = (payload.error && payload.error.message) || 'AI 请求失败';
+                        this.syncSessionSnapshot({
+                            streaming: false,
+                            error: errMsg,
+                            messages: this.state.messages.map(m => (
+                                m.id === aiId ? {...m, streaming: false, content: m.content || `（请求失败：${errMsg}）`} : m
+                            ))
+                        });
+                        return;
+                    }
+                    const stopped = status === 'aborted';
+                    const finalContent = payload && payload.message && typeof payload.message.content === 'string' ?
+                        payload.message.content :
+                        null;
+                    const latest = readContext();
+                    const proposal = (!stopped && payload && payload.proposedPatch) ?
+                        buildProposalFromPatch(payload.proposedPatch, latest.project, latest.revision) :
+                        null;
+
+                    this.syncSessionSnapshot({
+                        streaming: false,
+                        messages: this.state.messages.map(m => (m.id === aiId ? {
+                            ...m,
+                            content: finalContent === null ? m.content : finalContent,
+                            streaming: false,
+                            stopped
+                        } : m)),
+                        proposal,
+                        proposalState: 'pending',
+                        rejected: {}
+                    });
+                },
+                onError: err => {
+                    this.activeStream = null;
+                    if (!this.mounted) return;
+                    const errMsg = err && err.message ? err.message : String(err);
+                    this.syncSessionSnapshot({
+                        streaming: false,
+                        error: errMsg,
+                        messages: this.state.messages.map(m => (
+                            m.id === aiId ? {...m, streaming: false, content: m.content || `（请求失败：${errMsg}）`} : m
+                        ))
+                    });
+                }
+            });
+            this.activeStream = stream;
+        });
     }
 
     handleStop () {
-        if (this.player) this.player.stop();
+        if (this.activeStream) {
+            this.activeStream.abort();
+        }
     }
 
     handleApply () {
         const {proposal, rejected} = this.state;
-        if (!proposal) return;
+        if (!proposal || !proposal.rawPatch) return;
         const accepted = proposal.items.filter(i => !rejected[i.id]);
-        // P1 演示：通过 core 的 dispatchPatch 走统一撤销栈；真实补丁由 AI 服务的 proposedPatch 提供。
-        let result = {applied: true, patchId: 'patch_ai_mock'};
-        try {
-            const page = getProjectState().project.ui.pages[0];
-            if (page && accepted.some(i => i.id === 'a1')) {
-                result = dispatchPatch({
-                    title: `[AI] ${proposal.title}`,
-                    source: 'ai',
-                    actions: [{
-                        type: 'ui.add_widget',
-                        pageId: page.id,
-                        widget: {
-                            id: `widget_ai_${Date.now().toString(36)}`,
-                            pageId: page.id,
-                            name: '温度显示',
-                            type: 'label',
-                            x: 20,
-                            y: 40,
-                            width: 160,
-                            height: 24,
-                            zIndex: 10,
-                            visible: true,
-                            locked: false,
-                            disabled: false,
-                            style: {textColor: '#FFFFFF', fontSize: 14},
-                            props: {text: '温度：25℃'},
-                            bindings: [],
-                            assetRefs: []
-                        }
-                    }]
-                });
-            }
-        } catch (e) {
-            result = {applied: false, errors: [e.message]};
+        if (accepted.length === 0) {
+            this.setState({notice: '请至少保留一项变更后再应用'});
+            return;
         }
-        if (result.applied) {
-            this.setState({
+        const actionIds = accepted.map(i => i.id);
+        let result;
+        try {
+            const options = {actionIds};
+            if (typeof proposal.expectedRevision === 'number') {
+                options.expectedRevision = proposal.expectedRevision;
+            }
+            result = dispatchPatch(proposal.rawPatch, options);
+        } catch (e) {
+            result = {applied: false, errors: [e && e.message ? e.message : String(e)]};
+        }
+        if (result && result.applied) {
+            this.syncSessionSnapshot({
                 proposalState: 'applied',
-                appliedPatchId: result.patchId,
-                notice: `已应用 ${accepted.length} 项变更（演示）`
+                appliedPatchId: result.patchId || proposal.id,
+                error: '',
+                notice: `已应用 ${result.appliedActionCount || accepted.length} 项项目变更`
             });
         } else {
-            this.setState({notice: `应用失败：${(result.errors || []).join('；')}`});
+            const errText = ((result && result.errors) || ['未知错误']).join('；');
+            this.setState({error: `应用失败：${errText}`, notice: ''});
         }
     }
 
     handleUndo () {
         try {
             undo();
+            this.syncSessionSnapshot({
+                proposalState: 'undone',
+                error: '',
+                notice: '已撤销最近一次 AI 项目变更'
+            });
         } catch (e) {
-            // 撤销失败时仅提示
+            this.setState({error: `撤销失败：${e && e.message ? e.message : String(e)}`});
         }
-        this.setState({proposalState: 'undone', notice: '已撤销 AI 变更（演示）'});
     }
 
     handleNewSession () {
-        if (this.player) this.player.stop();
-        const id = `s${this.state.sessions.length + 1}`;
+        if (this.activeStream) {
+            this.activeStream.abort();
+            this.activeStream = null;
+        }
+        const nextIndex = this.state.sessions.length + 1;
+        const session = createInitialSession(`s${nextIndex}`, `对话 ${nextIndex}`);
         this.setState(prev => ({
-            sessions: prev.sessions.concat([{id, title: `新对话 ${prev.sessions.length + 1}`}]),
-            activeSessionId: id,
-            messages: [{id: nextMessageId(), role: 'assistant', content: WELCOME}],
+            sessions: prev.sessions.concat([session]),
+            activeSessionId: session.id,
+            messages: session.messages,
             streaming: false,
             proposal: null,
+            proposalState: 'pending',
+            rejected: {},
+            appliedPatchId: null,
+            error: '',
             notice: ''
         }));
     }
 
-    handleSendClick () {
-        this.handleSend();
-    }
-
     handleSelectSession (e) {
-        this.setState({activeSessionId: e.currentTarget.getAttribute('data-id')});
+        const id = e.currentTarget.getAttribute('data-id');
+        if (!id || id === this.state.activeSessionId) return;
+        if (this.activeStream) {
+            this.activeStream.abort();
+            this.activeStream = null;
+        }
+        const target = this.state.sessions.find(s => s.id === id);
+        if (!target) return;
+        this.setState({
+            activeSessionId: target.id,
+            messages: target.messages,
+            streaming: false,
+            proposal: target.proposal,
+            proposalState: target.proposalState,
+            rejected: target.rejected || {},
+            appliedPatchId: target.appliedPatchId,
+            error: '',
+            notice: ''
+        });
     }
 
     handleChipClick (e) {
-        this.toggleChip(e.currentTarget.getAttribute('data-id'));
+        const id = e.currentTarget.getAttribute('data-id');
+        this.setState(prev => ({chips: {...prev.chips, [id]: !prev.chips[id]}}));
     }
 
     handleItemToggle (e) {
-        this.toggleItem(e.currentTarget.getAttribute('data-id'));
+        const id = e.currentTarget.getAttribute('data-id');
+        this.setState(prev => ({rejected: {...prev.rejected, [id]: !prev.rejected[id]}}));
     }
 
     handleSuggestion (e) {
         this.handleSend(e.currentTarget.getAttribute('data-text'));
     }
 
-    toggleChip (id) {
-        this.setState(prev => ({chips: {...prev.chips, [id]: !prev.chips[id]}}));
-    }
-
-    toggleItem (id) {
-        this.setState(prev => ({rejected: {...prev.rejected, [id]: !prev.rejected[id]}}));
-    }
-
-    renderMessage (m) {
-        const isUser = m.role === 'user';
-        return (
-            <div
-                key={m.id}
-                className={classNames(styles.row, {[styles.rowUser]: isUser})}
-                data-testid={`ai-message-${m.role}`}
-            >
-                {isUser ? null : <div className={styles.avatar}>{'AI'}</div>}
-                <div className={classNames(styles.bubble, isUser ? styles.bubbleUser : styles.bubbleAssistant)}>
-                    {m.content}
-                    {m.streaming ? (
-                        <span
-                            className={styles.cursor}
-                            data-testid="ai-stream-cursor"
-                        />
-                    ) : null}
-                    {m.stopped ? <span className={styles.stoppedNote}>{'（已停止生成）'}</span> : null}
-                </div>
-            </div>
-        );
+    handleSendClick () {
+        this.handleSend();
     }
 
     renderProposal () {
         const {proposal, proposalState, rejected} = this.state;
         if (!proposal) return null;
-        const statusText = {pending: '待确认', applied: '已应用', undone: '已撤销'}[proposalState];
+        const acceptedCount = proposal.items.filter(i => !rejected[i.id]).length;
         return (
             <div
                 className={styles.proposal}
-                data-testid="ai-change-preview"
+                data-testid="ai-proposal-card"
             >
                 <div className={styles.proposalHeader}>
-                    <span>{'变更预览：'}{proposal.title}</span>
-                    <span className={styles.proposalStatus}>{statusText}</span>
+                    <strong>{proposal.title}</strong>
+                    <span className={styles.proposalSummary}>{proposal.summary}</span>
                 </div>
+                {proposal.errors && proposal.errors.length > 0 ? (
+                    <div
+                        className={styles.notice}
+                        data-testid="ai-proposal-errors"
+                    >
+                        {`预检提示：${proposal.errors.join('；')}`}
+                    </div>
+                ) : null}
                 <ul className={styles.proposalList}>
                     {proposal.items.map(item => (
                         <li
                             key={item.id}
-                            className={classNames(styles.proposalItem, {[styles.proposalRejected]: rejected[item.id]})}
+                            className={styles.proposalItem}
                         >
-                            <input
-                                type="checkbox"
-                                checked={!rejected[item.id]}
-                                disabled={proposalState !== 'pending'}
-                                data-id={item.id}
-                                onChange={this.handleItemToggle}
-                                data-testid={`ai-preview-item-${item.id}`}
-                            />
-                            <span className={styles.proposalKind}>{item.kind}</span>
-                            <span>{item.summary}</span>
+                            <label className={styles.proposalCheck}>
+                                <input
+                                    type="checkbox"
+                                    checked={!rejected[item.id]}
+                                    disabled={proposalState !== 'pending'}
+                                    data-id={item.id}
+                                    onChange={this.handleItemToggle}
+                                    data-testid={`ai-proposal-item-${item.id}`}
+                                />
+                                <span className={classNames(styles.kind, styles[`kind_${item.kind}`])}>
+                                    {item.kind === 'add' ? '新增' : (item.kind === 'remove' ? '删除' : '修改')}
+                                </span>
+                                <span>{item.summary}</span>
+                                {item.requiresConfirmation ? (
+                                    <span className={styles.warnTag}>{'需确认'}</span>
+                                ) : null}
+                            </label>
                         </li>
                     ))}
                 </ul>
                 <div className={styles.proposalActions}>
+                    {proposalState === 'pending' ? (
+                        <button
+                            className={classNames(styles.btn, styles.btnPrimary)}
+                            disabled={acceptedCount === 0}
+                            onClick={this.handleApply}
+                            data-testid="ai-apply-patch"
+                        >{`应用选中变更（${acceptedCount}）`}</button>
+                    ) : null}
                     {proposalState === 'applied' ? (
                         <button
-                            className={styles.btn}
+                            className={classNames(styles.btn, styles.btnUndo)}
                             onClick={this.handleUndo}
-                            data-testid="ai-undo-changes"
-                        >
-                            {'撤销'}
-                        </button>
-                    ) : (
-                        <button
-                            className={classNames(styles.btn, styles.btnAccent)}
-                            onClick={this.handleApply}
-                            disabled={proposalState !== 'pending' ||
-                                proposal.items.every(i => rejected[i.id])}
-                            data-testid="ai-apply-changes"
-                        >
-                            {'应用'}
-                        </button>
-                    )}
+                            data-testid="ai-undo-patch"
+                        >{'撤销本次变更'}</button>
+                    ) : null}
+                    {proposalState === 'undone' ? (
+                        <span className={styles.undoneTag}>{'已撤销'}</span>
+                    ) : null}
                 </div>
             </div>
         );
@@ -318,85 +484,101 @@ class AiChatTab extends React.Component {
 
     render () {
         const ctx = readContext();
-        const {streaming} = this.state;
+        const {profiles, selectedProfileId, sessions, activeSessionId, messages, streaming, chips, error, notice} =
+            this.state;
         return (
             <div
                 className={styles.root}
                 data-testid="ai-ai-chat-tab"
                 data-has-vm={this.props.vm ? 'true' : 'false'}
             >
-                <div className={styles.header}>
-                    <span className={styles.title}>{'AI 聊天'}</span>
-                    <span
-                        className={styles.badge}
-                        data-testid="ai-demo-badge"
-                    >{'演示模式 · mock 回复'}</span>
-                    <span className={styles.headerSpacer} />
-                    <select
-                        className={styles.headerSelect}
-                        data-testid="ai-model-select"
-                        defaultValue="mock"
-                    >
-                        <option value="mock">{'[模拟] 本地模型 · mock'}</option>
-                    </select>
-                </div>
-                <div className={styles.body}>
-                    <div className={styles.sidebar}>
-                        <button
-                            className={classNames(styles.btn, styles.btnPrimary)}
-                            onClick={this.handleNewSession}
-                            data-testid="ai-new-session"
-                        >{'＋ 新对话'}</button>
-                        <div className={styles.sidebarTitle}>{'会话（按项目保存）'}</div>
-                        {this.state.sessions.map(s => (
+                <div className={styles.sidebar}>
+                    <button
+                        className={classNames(styles.btn, styles.btnPrimary, styles.newBtn)}
+                        onClick={this.handleNewSession}
+                        data-testid="ai-new-session"
+                    >{'+ 新对话'}</button>
+                    <div className={styles.sessionList}>
+                        {sessions.map(s => (
                             <button
                                 key={s.id}
-                                className={classNames(styles.session, {
-                                    [styles.sessionActive]: s.id === this.state.activeSessionId
-                                })}
                                 data-id={s.id}
+                                className={classNames(styles.sessionItem,
+                                    s.id === activeSessionId && styles.sessionActive)}
                                 onClick={this.handleSelectSession}
                                 data-testid={`ai-session-${s.id}`}
                             >{s.title}</button>
                         ))}
                     </div>
-                    <div className={styles.main}>
-                        <div
-                            className={styles.contextBar}
-                            data-testid="ai-context-bar"
+                </div>
+                <div className={styles.main}>
+                    <div className={styles.header}>
+                        <span className={styles.title}>{'AI 助手'}</span>
+                        <select
+                            className={styles.modelSelect}
+                            value={selectedProfileId}
+                            disabled={streaming}
+                            onChange={this.handleProfileChange}
+                            data-testid="ai-profile-select"
                         >
-                            <span className={styles.contextLabel}>{'引用上下文：'}</span>
-                            {CONTEXT_CHIPS.map(c => {
-                                let label = c.label;
-                                if (c.id === 'screen') label = `${c.label}：${ctx.pageName}`;
-                                if (c.id === 'widget') label = `${c.label}（${ctx.selectionCount}）`;
-                                const on = this.state.chips[c.id];
-                                return (
-                                    <button
-                                        key={c.id}
-                                        className={classNames(styles.chip, {[styles.chipOn]: on})}
-                                        data-id={c.id}
-                                        onClick={this.handleChipClick}
-                                        aria-pressed={on}
-                                        data-testid={`ai-context-chip-${c.id}`}
-                                    >{label}</button>
-                                );
-                            })}
-                        </div>
-                        <div
-                            className={styles.messages}
-                            ref={this.listRef}
-                            data-testid="ai-message-list"
-                        >
-                            {this.state.messages.map(m => this.renderMessage(m))}
-                            {this.renderProposal()}
-                            {this.state.notice ? (
-                                <div
-                                    className={styles.stoppedNote}
-                                    data-testid="ai-notice"
-                                >{this.state.notice}</div>
-                            ) : null}
-                        </div>
+                            {profiles.length === 0 ? (
+                                <option value="">{'未配置模型（请先前往 AI 设置）'}</option>
+                            ) : profiles.map(p => (
+                                <option
+                                    key={p.id}
+                                    value={p.id}
+                                >{`${p.name || p.id} · ${p.model}`}</option>
+                            ))}
+                        </select>
+                        <span className={styles.ctxMeta}>
+                            {`项目：${ctx.projectName} · 页面：${ctx.pageName} · 选中 ${ctx.selectionCount}`}
+                        </span>
+                    </div>
+                    <div className={styles.chips}>
+                        {CONTEXT_CHIPS.map(c => (
+                            <button
+                                key={c.id}
+                                data-id={c.id}
+                                className={classNames(styles.chip, chips[c.id] && styles.chipActive)}
+                                onClick={this.handleChipClick}
+                                data-testid={`ai-chip-${c.id}`}
+                            >{c.label}</button>
+                        ))}
+                    </div>
+                    <div
+                        className={styles.messages}
+                        ref={this.listRef}
+                        data-testid="ai-message-list"
+                    >
+                        {messages.map(m => (
+                            <div
+                                key={m.id}
+                                className={classNames(styles.msg, m.role === 'user' ? styles.msgUser : styles.msgAi)}
+                                data-role={m.role}
+                            >
+                                <div className={styles.msgRole}>{m.role === 'user' ? '你' : 'AI'}</div>
+                                <div className={styles.msgContent}>
+                                    {m.content}
+                                    {m.streaming ? <span className={styles.cursor}>{'▍'}</span> : null}
+                                    {m.stopped ? <span className={styles.stopped}>{'（已停止）'}</span> : null}
+                                </div>
+                            </div>
+                        ))}
+                        {this.renderProposal()}
+                        {error ? (
+                            <div
+                                className={styles.errorBanner}
+                                data-testid="ai-chat-error"
+                            >{error}</div>
+                        ) : null}
+                        {notice ? (
+                            <div
+                                className={styles.notice}
+                                data-testid="ai-notice"
+                            >{notice}</div>
+                        ) : null}
+                    </div>
+                    <div className={styles.footer}>
                         <div className={styles.suggestions}>
                             {SUGGESTIONS.map(s => (
                                 <button

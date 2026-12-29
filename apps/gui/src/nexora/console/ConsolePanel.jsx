@@ -7,8 +7,9 @@ import {
     BAUD_RATES,
     bytesToHex,
     concatBytes,
-    createHostConsoleSource,
     createLineSplitter,
+    createRealHostConsoleSource,
+    createSimulationConsoleSource,
     decodeText,
     detectLevel,
     encodeText,
@@ -18,6 +19,7 @@ import {
     parseHexInput,
     pushCapped
 } from './consoleSource';
+import {createWebSerialConsoleSource, isWebSerialSupported} from './webSerial';
 import {setDeviceState} from './deviceState';
 
 // 负责人：Nexora-设备通信与在线调试工程师
@@ -30,6 +32,12 @@ const TAB_LABELS = {
     debug: '调试'
 };
 const TABS = ['serial', 'build', 'flash', 'debug'];
+
+const SERIAL_MODES = [
+    {id: 'host', label: '本地串口'},
+    {id: 'webserial', label: 'WebSerial'},
+    {id: 'simulation', label: '模拟模式'}
+];
 
 let sourceOverride = null;
 /**
@@ -53,11 +61,29 @@ const levelClass = level => ({
     debug: styles.levelDebug
 }[level] || '');
 
+const hasRealHost = () => Boolean(
+    host &&
+    host.device &&
+    host.simulated !== true &&
+    (typeof host.isAvailable !== 'function' || host.isAvailable())
+);
+
+const detectInitialMode = () => {
+    if (sourceOverride) {
+        return sourceOverride.mode || (sourceOverride.simulated ? 'simulation' : 'host');
+    }
+    if (hasRealHost()) return 'host';
+    if (isWebSerialSupported()) return 'webserial';
+    return 'host';
+};
+
 class ConsolePanel extends React.Component {
     constructor (props) {
         super(props);
         this.state = {
             tab: 'serial',
+            serialMode: detectInitialMode(),
+            webSerialSupported: isWebSerialSupported(),
             ports: [],
             port: '',
             baudRate: 115200,
@@ -81,16 +107,59 @@ class ConsolePanel extends React.Component {
         this.splitter = createLineSplitter();
         this.logRef = React.createRef();
         this.mounted = false;
+        this.unsubs = [];
         this.bindHandlers();
     }
 
     componentDidMount () {
         this.mounted = true;
-        this.source = sourceOverride || createHostConsoleSource(host, bus);
-        const src = this.source;
+        this.attachSource(this.state.serialMode, true);
+        this.forceUpdate();
+    }
+
+    componentDidUpdate (prevProps, prevState) {
+        const changed = prevState.serialLines !== this.state.serialLines || prevState.tab !== this.state.tab ||
+            prevState.buildLines !== this.state.buildLines || prevState.flashLines !== this.state.flashLines ||
+            prevState.debugLines !== this.state.debugLines;
+        if (changed && this.state.autoScroll && this.logRef.current) {
+            this.logRef.current.scrollTop = this.logRef.current.scrollHeight;
+        }
+    }
+
+    componentWillUnmount () {
+        this.mounted = false;
+        this.detachSource();
+    }
+
+    createSourceForMode (mode, allowOverride) {
+        if (allowOverride && sourceOverride) return sourceOverride;
+        if (mode === 'webserial') return createWebSerialConsoleSource({host, bus});
+        if (mode === 'simulation') return createSimulationConsoleSource(host, bus);
+        return createRealHostConsoleSource(host, bus);
+    }
+
+    detachSource () {
+        (this.unsubs || []).forEach(off => off && off());
+        this.unsubs = [];
+        if (this.source) {
+            if (this.source.stopMockPrints) this.source.stopMockPrints();
+            if (this.source !== sourceOverride && typeof this.source.dispose === 'function') {
+                this.source.dispose();
+            }
+            this.source = null;
+        }
+    }
+
+    attachSource (mode, allowOverride) {
+        this.detachSource();
+        const src = this.createSourceForMode(mode, allowOverride);
+        this.source = src;
         this.unsubs = [
             src.onSerialData(payload => this.handleSerialData(payload)),
-            src.onDevicesChanged(ports => this.mounted && this.setState({ports})),
+            src.onDevicesChanged(ports => this.mounted && this.setState(prev => ({
+                ports,
+                port: ports.some(p => p.port === prev.port) ? prev.port : (ports[0] ? ports[0].port : '')
+            }))),
             src.onToolLog(payload => this.handleToolLog(payload)),
             src.onToolProgress(payload => this.handleToolProgress(payload)),
             src.onToolDone(payload => this.handleToolDone(payload)),
@@ -109,30 +178,12 @@ class ConsolePanel extends React.Component {
             })
         ];
         this.refreshPorts(true);
-        this.forceUpdate();
-    }
-
-    componentDidUpdate (prevProps, prevState) {
-        const changed = prevState.serialLines !== this.state.serialLines || prevState.tab !== this.state.tab ||
-            prevState.buildLines !== this.state.buildLines || prevState.flashLines !== this.state.flashLines ||
-            prevState.debugLines !== this.state.debugLines;
-        if (this.state.autoScroll && this.logRef.current && changed) {
-            this.logRef.current.scrollTop = this.logRef.current.scrollHeight;
-        }
-    }
-
-    componentWillUnmount () {
-        this.mounted = false;
-        (this.unsubs || []).forEach(off => off && off());
-        if (this.source) {
-            if (this.source.stopMockPrints) this.source.stopMockPrints();
-            if (!sourceOverride) this.source.dispose();
-        }
     }
 
     bindHandlers () {
         [
-            'handleTabClick', 'handlePortChange', 'handleBaudChange', 'handleRefreshPorts',
+            'handleTabClick', 'handleSerialModeChange', 'handleRequestWebSerialPort',
+            'handlePortChange', 'handleBaudChange', 'handleRefreshPorts',
             'handleToggleConnect', 'handleSend', 'handleSendKey', 'handleSendTextChange',
             'handleClear', 'handleLineEndingChange', 'handleModeClick', 'handleTimestampChange',
             'handleAutoScrollChange', 'handleMockJobClick'
@@ -141,12 +192,63 @@ class ConsolePanel extends React.Component {
         });
     }
 
+    handleSerialModeChange (e) {
+        const nextMode = e.target.value;
+        if (nextMode === this.state.serialMode) return;
+        const finishSwitch = () => {
+            if (!this.mounted) return;
+            this.setState({
+                serialMode: nextMode,
+                connected: false,
+                connecting: false,
+                ports: [],
+                port: '',
+                error: null
+            }, () => {
+                setDeviceState({
+                    status: 'disconnected',
+                    port: null,
+                    label: null,
+                    baudRate: null,
+                    purpose: null,
+                    simulated: nextMode === 'simulation',
+                    error: null
+                });
+                this.attachSource(nextMode, false);
+            });
+        };
+        if (this.state.connected && this.source && this.state.port) {
+            this.source.close({port: this.state.port})
+                .catch(() => null)
+                .then(finishSwitch);
+        } else {
+            finishSwitch();
+        }
+    }
+
+    handleRequestWebSerialPort () {
+        if (!this.source || typeof this.source.requestPort !== 'function') return;
+        this.setState({error: null});
+        this.source.requestPort()
+            .then(entry => {
+                if (!this.mounted || !entry) return;
+                return this.source.listPorts().then(ports => {
+                    if (!this.mounted) return;
+                    this.setState({ports, port: entry.port});
+                });
+            })
+            .catch(err => this.setError(err));
+    }
+
     refreshPorts (autoSelect) {
+        if (!this.source) return Promise.resolve();
         return this.source.listPorts().then(ports => {
             if (!this.mounted) return;
             this.setState(prev => ({
                 ports,
-                port: prev.port || (autoSelect && ports[0] ? ports[0].port : prev.port)
+                port: (prev.port && ports.some(p => p.port === prev.port)) ?
+                    prev.port :
+                    (autoSelect && ports[0] ? ports[0].port : '')
             }));
         })
             .catch(err => this.setError(err));
@@ -196,7 +298,6 @@ class ConsolePanel extends React.Component {
     handleToolProgress ({kind, percent}) {
         const tab = toolTabOf(kind);
         if (!tab || !this.mounted) return;
-        // 开始编译或下载时自动切到对应页签
         this.setState(prev => ({
             progress: {...prev.progress, [tab]: percent},
             tab: percent < 100 && prev.progress[tab] === null ? tab : prev.tab,
@@ -290,7 +391,7 @@ class ConsolePanel extends React.Component {
 
     handleToggleConnect () {
         const {connected, port, baudRate, ports} = this.state;
-        if (!port) return;
+        if (!port || !this.source) return;
         const info = ports.find(p => p.port === port);
         const label = info ? info.label : port;
         if (connected) {
@@ -316,17 +417,26 @@ class ConsolePanel extends React.Component {
             port,
             label,
             baudRate,
-            simulated: this.source.simulated
+            simulated: Boolean(this.source.simulated)
         });
         this.source.open({port, baudRate}).then(() => {
             if (!this.mounted) return;
             this.setState({connected: true, connecting: false});
-            setDeviceState({status: 'connected', port, label, baudRate, purpose: 'monitor', error: null});
-            const sim = this.source.simulated ? '（模拟）' : '';
+            setDeviceState({
+                status: 'connected',
+                port,
+                label,
+                baudRate,
+                purpose: 'monitor',
+                simulated: Boolean(this.source.simulated),
+                error: null
+            });
+            const tag = this.source.simulated ? '（模拟模式）' :
+                (this.source.mode === 'webserial' ? '（WebSerial）' : '');
             this.appendSerial([{
                 dir: 'sys',
                 bytes: new Uint8Array(0),
-                text: `已连接 ${port} @ ${baudRate}${sim}`,
+                text: `已连接 ${port} @ ${baudRate}${tag}`,
                 timestamp: Date.now(),
                 level: 'info'
             }]);
@@ -341,7 +451,7 @@ class ConsolePanel extends React.Component {
 
     handleSend () {
         const {connected, port, sendText, displayMode, lineEnding} = this.state;
-        if (!connected || sendText === '') return;
+        if (!connected || sendText === '' || !this.source) return;
         let bytes;
         try {
             bytes = displayMode === 'hex' ? parseHexInput(sendText) : encodeText(sendText);
@@ -398,7 +508,7 @@ class ConsolePanel extends React.Component {
                         className={styles.simBadge}
                         data-testid="console-sim-badge"
                     >
-                        {'模拟数据'}
+                        {'模拟模式'}
                     </span>
                 )}
             </div>
@@ -406,9 +516,43 @@ class ConsolePanel extends React.Component {
     }
 
     renderSerialToolbar () {
-        const {ports, port, baudRate, connected, connecting, displayMode, showTimestamp, autoScroll} = this.state;
+        const {
+            serialMode, webSerialSupported, ports, port, baudRate,
+            connected, connecting, displayMode, showTimestamp, autoScroll
+        } = this.state;
+        const canRequest = Boolean(this.source && this.source.canRequestPort);
         return (
             <div className={styles.toolbar}>
+                <label>
+                    {'连接方式'}
+                    <select
+                        className={styles.select}
+                        data-testid="console-serial-mode"
+                        value={serialMode}
+                        disabled={connected || connecting}
+                        onChange={this.handleSerialModeChange}
+                    >
+                        {SERIAL_MODES.map(m => (
+                            <option
+                                key={m.id}
+                                value={m.id}
+                                disabled={m.id === 'webserial' && !webSerialSupported}
+                            >
+                                {m.id === 'webserial' && !webSerialSupported ? `${m.label}（浏览器不支持）` : m.label}
+                            </option>
+                        ))}
+                    </select>
+                </label>
+                {canRequest && (
+                    <button
+                        className={`${styles.button} ${styles.buttonSecondary}`}
+                        data-testid="console-webserial-request"
+                        disabled={connected || connecting}
+                        onClick={this.handleRequestWebSerialPort}
+                    >
+                        {'授权串口'}
+                    </button>
+                )}
                 <label>
                     {'端口'}
                     <select
@@ -617,12 +761,18 @@ class ConsolePanel extends React.Component {
     }
 
     renderBody () {
-        const {tab, serialLines, buildLines, flashLines, debugLines} = this.state;
+        const {tab, serialMode, serialLines, buildLines, flashLines, debugLines} = this.state;
         if (tab === 'serial') {
+            let emptyText = '暂无串口数据。选择端口后点击“连接”。';
+            if (serialMode === 'webserial') {
+                emptyText = '暂无串口数据。点击“授权串口”选择浏览器设备后点击“连接”。';
+            } else if (serialMode === 'simulation') {
+                emptyText = '暂无串口数据（当前为显式模拟模式）。选择模拟端口后点击“连接”。';
+            }
             return (
                 <React.Fragment>
                     {this.renderSerialToolbar()}
-                    {this.renderLines(serialLines, '暂无串口数据。选择端口后点击“连接”。', true)}
+                    {this.renderLines(serialLines, emptyText, true)}
                     {this.renderSendBar()}
                 </React.Fragment>
             );

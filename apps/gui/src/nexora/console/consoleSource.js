@@ -1,25 +1,10 @@
 /**
  * 串口/日志面板数据源抽象。
  *
- * ConsolePanel 只依赖这里定义的接口，不直接依赖 host。P1 使用 mock host
- * （src/nexora/core 的 host，simulated === true）；P3 接入真实 device-service /
- * 构建服务时，只需替换 createHostConsoleSource 内部实现或注入其他数据源。
- *
- * 数据源接口 ConsoleSource：
- *   simulated: boolean
- *   listPorts(): Promise<Array<{port, label, connectionKind?, leasedBy?}>>
- *   open({port, baudRate}): Promise<void>
- *   close({port}): Promise<void>
- *   write({port, text?, bytes?}): Promise<{bytesWritten}>
- *   onSerialData(fn({port, bytes: Uint8Array, timestamp})): unsubscribe
- *   onDevicesChanged(fn(ports)): unsubscribe
- *   onToolLog(fn({jobId, kind: 'build'|'flash'|'install'|'generate', stream, line, timestamp})): unsubscribe
- *   onToolDone(fn({jobId, kind, status, durationMs})): unsubscribe
- *   onToolProgress(fn({jobId, kind, percent, message})): unsubscribe
- *   onSimPrint(fn({text, timestamp, source})): unsubscribe
- *   onDebugEvent(fn(DebugEvent)): unsubscribe
- *   runMockJob('build'|'flash', {port}): Promise<void>   // 仅模拟数据源提供
- *   dispose(): void
+ * 支持三种显式模式：
+ *   - host：通过 host.device 连接真实本地串口（Electron IPC 或本地 Agent）
+ *   - webserial：浏览器原生 WebSerial API（navigator.serial）
+ *   - simulation：显式模拟模式（用于无硬件演示，界面明确标注“模拟模式”）
  */
 
 export const CONSOLE_TABS = ['serial', 'build', 'flash', 'debug'];
@@ -50,7 +35,6 @@ export const parseHexInput = text => {
 
 export const decodeText = bytes => {
     if (typeof TextDecoder === 'function') return new TextDecoder('utf-8').decode(bytes);
-    // 无 TextDecoder 的环境（旧测试运行器）退回手工 UTF-8 解码
     try {
         return decodeURIComponent(Array.from(bytes || [])
             .map(b => `%${b.toString(16).padStart(2, '0')}`)
@@ -137,113 +121,183 @@ export const createLineSplitter = () => {
     };
 };
 
-const concatBytes = (a, b) => {
+export const concatBytes = (a, b) => {
     const out = new Uint8Array(a.length + b.length);
     out.set(a, 0);
     out.set(b, a.length);
     return out;
 };
 
+const hasRealHostDevice = host => Boolean(
+    host &&
+    host.device &&
+    typeof host.device.list === 'function' &&
+    host.simulated !== true &&
+    (typeof host.isAvailable !== 'function' || host.isAvailable())
+);
+
 /**
- * 基于 core 提供的 HostClient 创建数据源。
+ * 基于真实 host.device 创建串口数据源（绝不静默伪装成模拟端口）。
  * @param {object} host HostClient
- * @param {object} bus core 事件总线（可选，用于接收模拟运行打印 console.print）
+ * @param {object} bus core 事件总线
  * @returns {object} ConsoleSource
  */
-export const createHostConsoleSource = (host, bus) => {
+export const createRealHostConsoleSource = (host, bus) => {
     const offs = [];
     const track = off => {
         if (typeof off === 'function') offs.push(off);
         return off;
     };
-    const simulated = !host || host.simulated === true;
-    let mockTimer = null;
+    const real = hasRealHostDevice(host);
 
-    const source = {
-        simulated,
-        listPorts: () => Promise.resolve(host ? host.device.list() : []),
-        open: ({port, baudRate}) => host.device.open({port, baudRate}),
-        close: ({port}) => host.device.close({port}),
+    return {
+        simulated: false,
+        mode: 'host',
+        available: real,
+        listPorts: () => (real ? Promise.resolve(host.device.list()) : Promise.resolve([])),
+        open: ({port, baudRate}) => {
+            if (!real) {
+                return Promise.reject(new Error('未连接本地串口服务，请启动本地 Agent、使用 WebSerial 或显式切换模拟模式'));
+            }
+            return host.device.open({port, baudRate});
+        },
+        close: ({port}) => (real ? host.device.close({port}) : Promise.resolve()),
         write: ({port, text, bytes}) => {
+            if (!real) return Promise.reject(new Error('未连接本地串口服务'));
             if (bytes) return host.device.write({port, base64: bytesToBase64(bytes)});
             return host.device.write({port, text: text || ''});
         },
-        onSerialData: fn => track(host.on('device.data', payload => {
+        onSerialData: fn => (real && host.on ? track(host.on('device.data', payload => {
             const bytes = payload.base64 ? base64ToBytes(payload.base64) : encodeText(payload.text || '');
             fn({port: payload.port, bytes, timestamp: payload.timestamp || Date.now()});
-        })),
-        onDevicesChanged: fn => track(host.on('device.changed', payload => fn(payload.devices || []))),
-        onToolLog: fn => track(host.on('toolchain.log', fn)),
-        onToolDone: fn => track(host.on('toolchain.done', fn)),
-        onToolProgress: fn => track(host.on('toolchain.progress', fn)),
-        onDebugEvent: fn => track(host.on('debug.event', fn)),
+        })) : () => null),
+        onDevicesChanged: fn => (real && host.on ?
+            track(host.on('device.changed', payload => fn(payload.devices || []))) : () => null),
+        onToolLog: fn => (host && host.on ? track(host.on('toolchain.log', fn)) : () => null),
+        onToolDone: fn => (host && host.on ? track(host.on('toolchain.done', fn)) : () => null),
+        onToolProgress: fn => (host && host.on ? track(host.on('toolchain.progress', fn)) : () => null),
+        onDebugEvent: fn => (host && host.on ? track(host.on('debug.event', fn)) : () => null),
         onSimPrint: fn => (bus ? track(bus.on('console.print', payload => fn({
             text: typeof payload === 'string' ? payload : (payload && payload.text) || '',
-            timestamp: (payload && payload.timestamp) || Date.now(),
-            source: (payload && payload.source) || 'sim'
+            timestamp: (payload && payload.timestamp) || Date.now()
         }))) : () => null),
+        dispose: () => {
+            offs.splice(0).forEach(off => off());
+        }
+    };
+};
 
-        /**
-         * P1 演示：触发 mock 编译 / 下载任务，输出经 toolchain.* 事件回到面板。
-         * 真实构建由顶栏“编译 / 烧录”按钮发起，面板只订阅事件。
-         */
-        /**
-         * @param {string} kind build|flash
-         * @param {object} options {port}
-         * @returns {Promise<void>} 任务结束
-         */
-        runMockJob: async (kind, {port} = {}) => {
-            if (!simulated) throw new Error('仅模拟数据源支持演示任务');
-            if (kind === 'build') {
-                await host.toolchain.build({});
-                return;
-            }
-            const started = await host.toolchain.build({});
-            // 等 mock 编译结束后再烧录
-            await new Promise(resolve => {
-                const off = host.on('toolchain.done', payload => {
-                    if (payload.jobId === started.jobId) {
-                        off();
-                        resolve();
-                    }
-                });
-            });
-            await host.toolchain.flash({buildJobId: started.jobId, port: port || 'MOCK0'});
+/**
+ * 显式模拟串口数据源：仅在用户主动切换“模拟模式”时启用。
+ * @param {object} host HostClient
+ * @param {object} bus core 事件总线
+ * @returns {object} ConsoleSource
+ */
+export const createSimulationConsoleSource = (host, bus) => {
+    const offs = [];
+    const dataListeners = new Set();
+    const track = off => {
+        if (typeof off === 'function') offs.push(off);
+        return off;
+    };
+    const useHostMock = Boolean(
+        host && host.simulated === true && host.device && typeof host.device.list === 'function'
+    );
+    let mockTimer = null;
+    let tick = 0;
+
+    const emitLocal = (port, text) => {
+        const bytes = encodeText(text);
+        const payload = {port, bytes, timestamp: Date.now()};
+        dataListeners.forEach(fn => fn(payload));
+    };
+
+    const source = {
+        simulated: true,
+        mode: 'simulation',
+        listPorts: () => (useHostMock ? Promise.resolve(host.device.list()) : Promise.resolve([
+            {port: 'SIM0', label: '[模拟] ESP32-S3 USB', connectionKind: 'esp32s3_native_usb', leasedBy: null},
+            {port: 'SIM1', label: '[模拟] CH343P UART', connectionKind: 'ch343p_uart', leasedBy: null}
+        ])),
+        open: ({port, baudRate}) => (
+            useHostMock ? host.device.open({port, baudRate}) : Promise.resolve({port, baudRate})
+        ),
+        close: ({port}) => {
+            source.stopMockPrints();
+            return useHostMock ? host.device.close({port}) : Promise.resolve();
         },
-
-        /** 模拟设备周期性打印，便于在没有硬件时观察串口页。 */
-        /**
-         * @param {string} port 端口
-         * @param {number} intervalMs 间隔
-         * @returns {void}
-         */
-        startMockPrints: (port, intervalMs = 2000) => {
-            if (!simulated || mockTimer) return;
-            let n = 0;
-            const samples = [
-                'I (%t) nexora: ui ready, page=home',
-                'I (%t) nexora: touch x=120 y=86',
-                'D (%t) lv_timer: handler tick',
-                'W (%t) nexora: frame late 3 ms',
-                'I (%t) sensor: temp=25.4C'
-            ];
+        write: ({port, text, bytes}) => {
+            if (useHostMock) {
+                if (bytes) return host.device.write({port, base64: bytesToBase64(bytes)});
+                return host.device.write({port, text: text || ''});
+            }
+            const raw = bytes ? new Uint8Array(bytes) : encodeText(text || '');
+            const echo = decodeText(raw).replace(/\r?\n$/, '');
+            setTimeout(() => emitLocal(port, `I (sim) echo: ${echo}\n`), 10);
+            return Promise.resolve({bytesWritten: raw.length});
+        },
+        onSerialData: fn => {
+            dataListeners.add(fn);
+            const offHost = useHostMock && host.on ? track(host.on('device.data', payload => {
+                const bytes = payload.base64 ? base64ToBytes(payload.base64) : encodeText(payload.text || '');
+                fn({port: payload.port, bytes, timestamp: payload.timestamp || Date.now()});
+            })) : () => null;
+            return () => {
+                dataListeners.delete(fn);
+                offHost();
+            };
+        },
+        onDevicesChanged: fn => (useHostMock && host.on ?
+            track(host.on('device.changed', payload => fn(payload.devices || []))) : () => null),
+        onToolLog: fn => (host && host.on ? track(host.on('toolchain.log', fn)) : () => null),
+        onToolDone: fn => (host && host.on ? track(host.on('toolchain.done', fn)) : () => null),
+        onToolProgress: fn => (host && host.on ? track(host.on('toolchain.progress', fn)) : () => null),
+        onDebugEvent: fn => (host && host.on ? track(host.on('debug.event', fn)) : () => null),
+        onSimPrint: fn => (bus ? track(bus.on('console.print', payload => fn({
+            text: typeof payload === 'string' ? payload : (payload && payload.text) || '',
+            timestamp: (payload && payload.timestamp) || Date.now()
+        }))) : () => null),
+        startMockPrints: port => {
+            source.stopMockPrints();
+            tick = 0;
             mockTimer = setInterval(() => {
-                const text = `${samples[n % samples.length].replace('%t', String(1000 + (n * 250)))}\n`;
-                n++;
-                host.device.write({port, text}).catch(() => null);
-            }, intervalMs);
+                tick += 1;
+                const line = `I (${tick * 1000}) nexora_sim: heartbeat #${tick}\n`;
+                emitLocal(port, line);
+            }, 3000);
         },
         stopMockPrints: () => {
-            if (mockTimer) clearInterval(mockTimer);
-            mockTimer = null;
+            if (mockTimer) {
+                clearInterval(mockTimer);
+                mockTimer = null;
+            }
+        },
+        runMockJob: (kind, {port} = {}) => {
+            if (host && host.toolchain) {
+                if (kind === 'flash' && typeof host.toolchain.flash === 'function') {
+                    return host.toolchain.flash({port: port || 'SIM0'});
+                }
+                if (kind === 'build' && typeof host.toolchain.build === 'function') {
+                    return host.toolchain.build({});
+                }
+            }
+            return Promise.resolve();
         },
         dispose: () => {
-            if (mockTimer) clearInterval(mockTimer);
-            mockTimer = null;
+            source.stopMockPrints();
+            dataListeners.clear();
             offs.splice(0).forEach(off => off());
         }
     };
     return source;
 };
 
-export {concatBytes};
+/**
+ * 兼容旧入口：根据 host 是否为真实服务返回对应数据源。
+ * @param {object} host HostClient
+ * @param {object} bus core 事件总线
+ * @returns {object} ConsoleSource
+ */
+export const createHostConsoleSource = (host, bus) => (
+    hasRealHostDevice(host) ? createRealHostConsoleSource(host, bus) : createSimulationConsoleSource(host, bus)
+);
