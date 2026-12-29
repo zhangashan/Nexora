@@ -1,0 +1,66 @@
+{
+  "schemaVersion": "1.0",
+  "pluginId": "nexora.sample.dht-relay",
+  "peripherals": [
+    {
+      "id": "dht22",
+      "name": "DHT22 温湿度传感器",
+      "bus": "onewire-gpio",
+      "defaultPins": {
+        "DATA": 4
+      },
+      "voltage": "3.3V",
+      "samplingIntervalMs": 2000
+    },
+    {
+      "id": "relay-1ch",
+      "name": "单路继电器模块",
+      "bus": "gpio-output",
+      "defaultPins": {
+        "IN": 5
+      },
+      "activeHigh": true
+    }
+  ],
+  "blocks": [
+    {
+      "opcode": "dhtRelay_readTemp",
+      "blockType": "reporter",
+      "text": "读取 DHT22 [PIN] 温度 (°C)",
+      "arguments": {
+        "PIN": { "type": "number", "defaultValue": 4 }
+      },
+      "cTemplate": "nexora_dht22_read_temp({{PIN}})"
+    },
+    {
+      "opcode": "dhtRelay_readHumidity",
+      "blockType": "reporter",
+      "text": "读取 DHT22 [PIN] 相对湿度 (%)",
+      "arguments": {
+        "PIN": { "type": "number", "defaultValue": 4 }
+      },
+      "cTemplate": "nexora_dht22_read_humidity({{PIN}})"
+    },
+    {
+      "opcode": "dhtRelay_setRelay",
+      "blockType": "command",
+      "text": "设置继电器 [PIN] 为 [STATE]",
+      "arguments": {
+        "PIN": { "type": "number", "defaultValue": 5 },
+        "STATE": { "type": "string", "menu": ["ON", "OFF"], "defaultValue": "ON" }
+      },
+      "cTemplate": "gpio_set_level({{PIN}}, {{STATE_LEVEL}});"
+    },
+    {
+      "opcode": "dhtRelay_autoControl",
+      "blockType": "command",
+      "text": "当 DHT22 [DHT_PIN] 温度高于 [THRESHOLD] °C 时开启继电器 [RELAY_PIN]",
+      "arguments": {
+        "DHT_PIN": { "type": "number", "defaultValue": 4 },
+        "THRESHOLD": { "type": "number", "defaultValue": 28 },
+        "RELAY_PIN": { "type": "number", "defaultValue": 5 }
+      },
+      "cTemplate": "gpio_set_level({{RELAY_PIN}}, nexora_dht22_read_temp({{DHT_PIN}}) > {{THRESHOLD}} ? 1 : 0);"
+    }
+  ]
+}

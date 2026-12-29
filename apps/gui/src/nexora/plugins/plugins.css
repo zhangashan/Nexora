@@ -1,0 +1,252 @@
+@import "../../css/colors.css";
+
+.panel {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    color: $text-primary;
+    font-size: 13px;
+}
+
+.header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.title-group {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.title-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.title {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 700;
+}
+
+.subtitle {
+    margin: 0;
+    font-size: 12px;
+    opacity: 0.78;
+    line-height: 1.45;
+}
+
+.sim-badge {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 10px;
+    font-size: 11px;
+    background: $ui-primary;
+    color: $text-primary;
+}
+
+.import-box {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px;
+    border: 1px solid $ui-black-transparent;
+    border-radius: 8px;
+    background: $ui-primary;
+}
+
+.import-label {
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.import-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.input {
+    flex: 1;
+    min-width: 0;
+    padding: 6px 10px;
+    border: 1px solid $ui-black-transparent;
+    border-radius: 6px;
+    background: $ui-white;
+    color: $text-primary;
+    font-size: 13px;
+}
+
+.btn {
+    padding: 6px 12px;
+    border: 1px solid $ui-black-transparent;
+    border-radius: 6px;
+    background: $ui-white;
+    color: $text-primary;
+    font-size: 12px;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.btn:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+}
+
+.btn-primary {
+    border-color: $looks-secondary;
+    background: $looks-secondary;
+    color: $ui-white;
+    font-weight: 600;
+}
+
+.btn-danger {
+    border-color: $red-primary;
+    color: $red-primary;
+}
+
+.btn-danger-solid {
+    border-color: $red-primary;
+    background: $red-primary;
+    color: $ui-white;
+    font-weight: 600;
+}
+
+.error {
+    padding: 8px 12px;
+    border-radius: 6px;
+    border: 1px solid $red-primary;
+    background: $ui-white;
+    color: $red-primary;
+    font-size: 12px;
+}
+
+.notice {
+    padding: 8px 12px;
+    border-radius: 6px;
+    border: 1px solid $looks-secondary;
+    background: $ui-white;
+    color: $looks-secondary;
+    font-size: 12px;
+}
+
+.empty {
+    padding: 24px 16px;
+    text-align: center;
+    border: 1px dashed $ui-black-transparent;
+    border-radius: 8px;
+    opacity: 0.78;
+}
+
+.list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.card {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px;
+    border: 1px solid $ui-black-transparent;
+    border-radius: 8px;
+    background: $ui-white;
+}
+
+.card-disabled {
+    opacity: 0.78;
+    background: $ui-primary;
+}
+
+.card-top {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.card-info {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+}
+
+.card-name-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.card-name {
+    font-size: 14px;
+    font-weight: 700;
+}
+
+.version {
+    font-size: 12px;
+    opacity: 0.72;
+}
+
+.status-on {
+    padding: 1px 8px;
+    border-radius: 10px;
+    font-size: 11px;
+    background: $looks-secondary;
+    color: $ui-white;
+}
+
+.status-off {
+    padding: 1px 8px;
+    border-radius: 10px;
+    font-size: 11px;
+    background: $ui-black-transparent;
+    color: $text-primary;
+}
+
+.meta {
+    font-size: 11px;
+    opacity: 0.72;
+    word-break: break-all;
+}
+
+.desc {
+    margin: 0;
+    font-size: 12px;
+    line-height: 1.45;
+}
+
+.card-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+}
+
+.detail-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    font-size: 11px;
+}
+
+.detail-label {
+    font-weight: 600;
+    opacity: 0.78;
+}
+
+.perm-badge {
+    padding: 1px 7px;
+    border-radius: 4px;
+    background: $ui-primary;
+    border: 1px solid $ui-black-transparent;
+    font-family: monospace;
+    font-size: 11px;
+}
