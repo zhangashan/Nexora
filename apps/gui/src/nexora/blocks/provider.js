@@ -36,7 +36,8 @@ export const collectItems = (project, arg) => {
             .filter(p => p.ownerKind !== 'display' && p.ownerKind !== 'bus' && inFilter(arg, p.mode))
             .map(p => ({text: `GPIO${p.gpio} ${p.label || ''}`.trim(), value: p.id}));
     case 'peripheral':
-        return hw(project, 'peripherals').filter(p => inFilter(arg, p.kind))
+        return hw(project, 'peripherals')
+            .filter(p => inFilter(arg, String(p.kind)))
             .map(p => ({text: p.name, value: p.id}));
     case 'bus':
         return hw(project, 'buses').filter(b => inFilter(arg, b.kind))
@@ -58,5 +59,6 @@ export const menuSignature = project => JSON.stringify([
     hw(project, 'pins').map(p => [p.id, p.gpio, p.label, p.mode, p.ownerKind]),
     hw(project, 'peripherals').map(p => [p.id, p.name, p.kind]),
     hw(project, 'buses').map(b => [b.id, b.name, b.kind]),
-    listVariables(project).map(v => [v.id, v.name, v.type])
+    listVariables(project).map(v => [v.id, v.name, v.type]),
+    ((project && project.assets && project.assets.entries) || []).map(a => [a.id, a.name, a.kind])
 ]);

@@ -172,8 +172,8 @@ describe("工具箱", () => {
     const { vm } = makeVm();
     const xml: string = g.makeToolboxXML(false, true, "t", [...vm.runtime.getBlocksXML(null), { id: "pen", xml: '<category id="pen"><block type="pen_clear"/></category>' }]);
     const ids = [...xml.matchAll(/<category[^>]*?\sid="([^"]+)"/g)].map((m) => m[1]);
-    expect(ids).toEqual(["events", "nxui", "nxgpio", "nxserial", "control", "operators", "variables", "myBlocks"]);
-    expect(xml).not.toMatch(/type="(motion|looks|sound|sensing|pen)_|clone|event_whenkeypressed|nxdev_/);
+    expect(ids).toEqual(["events", "nxui", "nxdisp", "nxgpio", "nxsensor", "nxdev", "nxtimer", "nxserial", "nxbus", "nxnet", "control", "operators", "variables", "myBlocks"]);
+    expect(xml).not.toMatch(/type="(motion|looks|sound|sensing|pen)_|clone|event_whenkeypressed/);
     expect(xml.indexOf("nxevent_whenWidgetEvent")).toBeLessThan(xml.indexOf('id="nxui"'));
     expect(g.makeToolboxXML(true)).not.toContain('id="motion"');
   });
@@ -184,6 +184,7 @@ describe("工具箱", () => {
     const types = [...xml.matchAll(/<block[^>]*?type="([^"]+)"/g)].map((m) => m[1]);
     const live = new Set(BLOCK_SPECS.filter((b) => b.p1 === "toolbox").map((b) => b.opcode));
     for (const t of types) expect(live.has(t), t).toBe(true);
+    expect(live.size).toBe(81);
     const dynamic = /^(data_|procedures_|argument_)/;
     for (const t of live) if (!dynamic.test(t)) expect(types, t).toContain(t);
   });

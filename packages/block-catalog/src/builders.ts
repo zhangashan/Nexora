@@ -89,7 +89,7 @@ export function build(groups: Array<[CategoryId, Def[]]>): { blocks: CatalogBloc
         ...(d.transform ? { transform: d.transform } : {}),
         ...(d.branches ? { branches: d.branches } : {}),
         semantics: d.sem,
-        p1: d.p1 ?? (native ? "toolbox" : "planned"),
+        p1: d.p1 ?? "toolbox",
       });
       if (ops.has(d.op)) continue;
       const params = d.irParams ?? [

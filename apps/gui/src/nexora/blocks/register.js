@@ -1,11 +1,11 @@
 // 在 VM 创建后、加载项目前调用。负责人：Nexora-图形化与代码互通工程师
 // 本文件是唯一接触 scratch-vm 内部接口的地方（锁定 5.0.300）。
-import {bus, getProjectState, provideService, subscribeProject} from '../core';
+import {bus, dispatchPatch as coreDispatchPatch, getProjectState, provideService, subscribeProject} from '../core';
 import {createSimRuntime} from '../sim/runtime';
 import {WIDGET_EVENT_OPCODE, createExtensions} from './extensions';
 import {getBlocksLocale, setBlocksLocale} from './i18n';
-import {menuSignature} from './provider';
-import {syncVariablesToVm} from './variables';
+import {listVariables, menuSignature} from './provider';
+import {syncVariablesToVm, syncVmVariablesToProject} from './variables';
 
 const registry = new WeakMap();
 
@@ -22,7 +22,25 @@ const startWidgetHats = (vm, widgetId, eventType) => {
     return threads ? threads.length : 0;
 };
 
-// options（可选，测试或定制时注入）：{provider, bus, exposeSim, locale}
+const startAnyHats = (vm, opcode, matchFields) => {
+    if (!opcode) return 0;
+    const threads = vm.runtime.startHats(opcode, matchFields || {});
+    return threads ? threads.length : 0;
+};
+
+const projectIdOf = project => (project && project.meta && project.meta.id) || '';
+
+const scalarVarSig = vm => {
+    const stage = vm && vm.runtime && vm.runtime.getTargetForStage();
+    if (!stage) return '';
+    return Object.keys(stage.variables)
+        .filter(id => stage.variables[id] && stage.variables[id].type === '')
+        .sort()
+        .map(id => `${id}:${stage.variables[id].name}`)
+        .join('|');
+};
+
+// options（可选，测试或定制时注入）：{provider, bus, exposeSim, locale, dispatchPatch}
 export const registerNexoraBlocks = (vm, options) => {
     if (registry.has(vm)) return vm;
     const opts = options || {};
@@ -32,9 +50,12 @@ export const registerNexoraBlocks = (vm, options) => {
     }
     if (opts.locale) setBlocksLocale(opts.locale);
     const provider = opts.provider || defaultProvider;
+    const patchFn = typeof opts.dispatchPatch === 'function' ?
+        opts.dispatchPatch : (opts.provider ? null : coreDispatchPatch);
     const getProject = () => provider.getProject();
     const trigger = (id, type) => startWidgetHats(vm, id, type);
-    const sim = createSimRuntime({vm, getProject, bus: opts.bus || bus, trigger});
+    const triggerHat = (opcode, matchFields) => startAnyHats(vm, opcode, matchFields);
+    const sim = createSimRuntime({vm, getProject, bus: opts.bus || bus, trigger, triggerHat});
 
     const ids = [];
     createExtensions({vm, getProject, sim}).forEach(ext => {
@@ -53,28 +74,90 @@ export const registerNexoraBlocks = (vm, options) => {
     };
 
     const refresh = () => manager.refreshBlocks();
-    const onLoaded = () => {
-        if (syncVariablesToVm(vm, getProject())) vm.refreshWorkspace();
-    };
-    // 原生「新建变量」后刷新工具箱里变量下拉的默认值。
-    let vmVarSig = '';
-    const onTargets = () => {
+
+    let syncing = false;
+    let loadingProject = false;
+    let lastProjectId = projectIdOf(getProject());
+    let knownModelVarIds = new Set(listVariables(getProject()).map(v => v.id));
+    let knownVmVarIds = new Set(knownModelVarIds);
+    let vmVarSig = scalarVarSig(vm);
+
+    const recordSyncedIds = project => {
+        const modelIds = listVariables(project).map(v => v.id);
+        knownModelVarIds = new Set(modelIds);
         const stage = vm.runtime.getTargetForStage();
-        const sig = stage ? Object.keys(stage.variables).join('|') : '';
+        if (stage) {
+            knownVmVarIds = new Set(
+                Object.keys(stage.variables).filter(id => stage.variables[id] && stage.variables[id].type === '')
+            );
+        } else {
+            knownVmVarIds = new Set(modelIds);
+        }
+        vmVarSig = scalarVarSig(vm);
+    };
+
+    const onLoaded = () => {
+        loadingProject = true;
+        syncing = true;
+        try {
+            const project = getProject();
+            lastProjectId = projectIdOf(project);
+            const changed = syncVariablesToVm(vm, project);
+            recordSyncedIds(project);
+            if (changed) vm.refreshWorkspace();
+        } finally {
+            syncing = false;
+            loadingProject = false;
+        }
+    };
+
+    // VM 侧变量变更（新建/重命名/删除）同步回项目模型并刷新下拉菜单。
+    const syncFromVm = () => {
+        if (syncing || loadingProject) return;
+        const sig = scalarVarSig(vm);
         if (sig === vmVarSig) return;
         vmVarSig = sig;
+        const project = getProject();
+        if (projectIdOf(project) !== lastProjectId) return;
+        syncing = true;
+        try {
+            if (patchFn) {
+                syncVmVariablesToProject(vm, project, patchFn, knownVmVarIds);
+            }
+            recordSyncedIds(getProject());
+        } finally {
+            syncing = false;
+        }
         refresh();
     };
-    vm.on('targetsUpdate', onTargets);
+
+    vm.on('targetsUpdate', syncFromVm);
+    vm.on('PROJECT_CHANGED', syncFromVm);
     vm.runtime.on('PROJECT_LOADED', onLoaded);
     onLoaded();
 
     let signature = menuSignature(getProject());
     const unsubscribe = provider.subscribe ? provider.subscribe(() => {
-        const next = menuSignature(getProject());
-        if (next === signature) return;
+        const project = getProject();
+        const pid = projectIdOf(project);
+        const projectSwitched = pid !== lastProjectId;
+        const next = menuSignature(project);
+        if (!projectSwitched && next === signature) return;
         signature = next;
-        syncVariablesToVm(vm, getProject());
+
+        syncing = true;
+        try {
+            const currentModelIds = new Set(listVariables(project).map(v => v.id));
+            const removedIds = [];
+            knownModelVarIds.forEach(id => {
+                if (!currentModelIds.has(id)) removedIds.push(id);
+            });
+            lastProjectId = pid;
+            syncVariablesToVm(vm, project, projectSwitched ? {removeExtra: true} : {removedIds});
+            recordSyncedIds(project);
+        } finally {
+            syncing = false;
+        }
         refresh().then(() => vm.refreshWorkspace());
     }) : null;
     const unexpose = opts.exposeSim === false ? null : provideService('sim', sim);
@@ -83,7 +166,9 @@ export const registerNexoraBlocks = (vm, options) => {
         ids,
         sim,
         trigger,
+        triggerHat,
         refresh,
+        syncFromVm,
         setLocale: locale => {
             const before = getBlocksLocale();
             return setBlocksLocale(locale) === before ? Promise.resolve() : refresh();
@@ -92,7 +177,8 @@ export const registerNexoraBlocks = (vm, options) => {
             if (unsubscribe) unsubscribe();
             if (unexpose) unexpose();
             vm.runtime.removeListener('PROJECT_LOADED', onLoaded);
-            vm.removeListener('targetsUpdate', onTargets);
+            vm.removeListener('targetsUpdate', syncFromVm);
+            vm.removeListener('PROJECT_CHANGED', syncFromVm);
             sim.dispose();
         }
     });

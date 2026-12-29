@@ -58,11 +58,12 @@ describe("block-catalog", () => {
     expect(OPEN_QUESTIONS.length).toBeGreaterThan(0);
   });
 
-  it("P1 屏幕、引脚、串口各上线 1–2 个积木", () => {
-    for (const c of ["screen", "pins", "serial"] as const) {
-      const n = listByCategory(c).filter((b) => b.p1 === "toolbox").length;
-      expect(n).toBeGreaterThanOrEqual(1);
-      expect(n).toBeLessThanOrEqual(2);
+  it("P2 全部 81 个目录积木均已开放到工具箱", () => {
+    expect(BLOCK_SPECS).toHaveLength(81);
+    expect(BLOCK_SPECS.filter((b) => b.p1 === "toolbox")).toHaveLength(81);
+    expect(BLOCK_SPECS.filter((b) => b.p1 === "planned")).toHaveLength(0);
+    for (const c of CATEGORIES) {
+      expect(listByCategory(c.id).every((b) => b.p1 === "toolbox"), c.id).toBe(true);
     }
   });
 
