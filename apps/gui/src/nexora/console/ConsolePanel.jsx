@@ -20,6 +20,7 @@ import {
     pushCapped
 } from './consoleSource';
 import {createWebSerialConsoleSource, isWebSerialSupported} from './webSerial';
+import WebFlashPanel from './WebFlashPanel.jsx';
 import {setDeviceState} from './deviceState';
 
 // 负责人：Nexora-设备通信与在线调试工程师
@@ -338,6 +339,47 @@ class ConsolePanel extends React.Component {
                 level: ev.level || 'info'
             }]),
             unread: prev.tab === 'debug' ? prev.unread : {...prev.unread, debug: prev.unread.debug + 1}
+        }));
+    }
+
+    handleReleaseSerialForFlash () {
+        const {connected, port} = this.state;
+        if (!connected || !this.source || !port) return Promise.resolve();
+        return Promise.resolve(this.source.close({port}))
+            .then(() => {
+                if (this.source && this.source.stopMockPrints) this.source.stopMockPrints();
+                if (!this.mounted) return;
+                this.setState({connected: false});
+                setDeviceState({status: 'disconnected', purpose: 'flash'});
+                this.appendSerial([{
+                    dir: 'sys',
+                    bytes: new Uint8Array(0),
+                    text: `烧录前已自动释放串口 ${port}`,
+                    timestamp: Date.now(),
+                    level: 'info'
+                }]);
+            });
+    }
+
+    handleWebFlashProgress (prog) {
+        if (!this.mounted) return;
+        const pct = prog.phase === 'done' || prog.phase === 'error' || prog.phase === 'cancelled' ?
+            null : prog.percent;
+        this.setState(prev => ({
+            progress: {...prev.progress, flash: pct}
+        }));
+    }
+
+    handleWebFlashLog (entry) {
+        if (!this.mounted) return;
+        this.setState(prev => ({
+            flashLines: pushCapped(prev.flashLines, [{
+                id: nextLineId(),
+                text: entry.message,
+                timestamp: entry.timestamp || Date.now(),
+                level: entry.level || 'info',
+                stream: entry.level === 'error' ? 'stderr' : 'stdout'
+            }])
         }));
     }
 
@@ -785,6 +827,13 @@ class ConsolePanel extends React.Component {
             return (
                 <React.Fragment>
                     {this.renderToolToolbar(tab)}
+                    {tab === 'flash' && (
+                        <WebFlashPanel
+                            onBeforeFlash={this.handleReleaseSerialForFlash}
+                            onLog={this.handleWebFlashLog}
+                            onProgress={this.handleWebFlashProgress}
+                        />
+                    )}
                     {this.renderLines(lines, empty, false)}
                 </React.Fragment>
             );
