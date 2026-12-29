@@ -43,8 +43,11 @@
 .blocks :global(.blocklyToolboxDiv) {
     border-right: 1px solid $ui-black-transparent;
     border-bottom: 1px solid $ui-black-transparent;
-    box-sizing: content-box;
+    /* BUG-01: border-box + bottom padding keeps the last category (自制积木) scrollable
+       above the fixed "添加屏幕" extension button at short viewports such as 1280x720. */
+    box-sizing: border-box;
     height: calc(100% - 3.25rem) !important;
+    padding-bottom: 64px;
 
     /*
         For now, the layout cannot support scrollbars in the category menu.

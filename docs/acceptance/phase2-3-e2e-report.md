@@ -91,3 +91,12 @@
 1. **优先修复 BUG-01**：调整积木工具箱底部留白，使 `1280×720` 下「自制积木」分类可正常点击，随后重跑 `P2-04` 即可达成双分辨率 0 失败。
 2. **联调本地代理（`apps/agent`）E2E**：在 CI 或桌面打包阶段增加启动 `apps/agent` 真实 HTTP 代理的 E2E 场景，验证 `CodeModeView` 通过真实 `@nexora/codegen-espidf` 渲染完整多文件（`nexora_ui.c / nexora_logic.c / CMakeLists.txt`）。
 3. **第四阶段验收衔接**：待 `feat/p4-assets-ui`、`feat/p4-plugins`、`feat/p4-webflash-debug`、`feat/p4-code-blocks-sync` 合并 `main` 后，将 `01/02/03` 中剩余 23 组 `test.fixme` 逐项转正并纳入回归。
+
+---
+
+## 6. 补充：第四阶段合并后 BUG-01 修复与复测
+
+- **修复提交**：第四阶段七个分支合并（`d7d45ff`）之后的集成修正提交。
+- **修复方式**：在 `apps/gui/src/components/blocks/blocks.css` 中，将 `.blocks :global(.blocklyToolboxDiv)` 的 `box-sizing` 由 `content-box` 改为 `border-box`，并增加 `padding-bottom: 64px`，使分类菜单滚动到底部时，第 14 个分类「自制积木」完整显示在左下角「添加屏幕」按钮上方。
+- **复测环境**：合并后重新执行 `npm --prefix apps/gui run build`，生产构建 `apps/gui/build` 静态托管于 `127.0.0.1:18602`，Linux 无头 `/usr/bin/google-chrome`，Playwright 1.66.1。
+- **复测结果**：全量 E2E 共 160 条，114 条通过、46 条跳过（原 P1 遗留 `test.fixme`）、**0 条失败**。`1440×900`：57 通过 / 0 失败 / 23 跳过；`1280×720`：57 通过 / 0 失败 / 23 跳过。BUG-01 对应的 `P2-04`（14 个工具箱分类与 81 个 MCU 积木）在两种分辨率下均通过。**BUG-01 已修复并复测通过。**
