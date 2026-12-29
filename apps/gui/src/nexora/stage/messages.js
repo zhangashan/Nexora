@@ -2,11 +2,13 @@
 const messages = {
     'zh-cn': {
         'nexora.stage.nexoraStage': '舞台预览',
-        'nexora.stage.stageControls': '模拟控制'
+        'nexora.stage.stageControls': '模拟控制',
+        'nexora.stage.noPage': '暂无页面'
     },
     'en': {
         'nexora.stage.nexoraStage': 'Stage Preview',
-        'nexora.stage.stageControls': 'Stage Controls'
+        'nexora.stage.stageControls': 'Stage Controls',
+        'nexora.stage.noPage': 'No Page'
     }
 };
 

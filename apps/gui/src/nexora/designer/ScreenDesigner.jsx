@@ -4,18 +4,20 @@ import bindAll from 'lodash.bindall';
 
 import {dispatchPatch, setActivePage, setSelection, useProject} from '../core';
 import ScreenRenderer from '../screen-render/ScreenRenderer.jsx';
+import BindingEditor from './BindingEditor.jsx';
 import ColorInput from './ColorInput.jsx';
 import CommitInput from './CommitInput.jsx';
 import Field from './PropertyField.jsx';
 import SectionTitle from './SectionTitle.jsx';
 import {
-    P1_WIDGET_TYPES,
+    COMMON_WIDGET_TYPES,
     buildAddPageActions,
     buildAddWidgetActions,
     buildDeletePageActions,
     buildDuplicatePageActions,
     buildMoveWidgetActions,
     buildRemoveWidgetActions,
+    buildSetBindingActions,
     buildUpdateWidgetActions,
     findPage,
     findWidget,
@@ -36,7 +38,19 @@ const C = {
 };
 const FONT = '"Helvetica Neue", Helvetica, Arial, sans-serif';
 
-const WIDGET_LABELS = {label: '文本', button: '按钮', rect: '矩形', bar: '进度条'};
+const WIDGET_LABELS = {
+    label: '文本',
+    button: '按钮',
+    rect: '矩形',
+    bar: '进度条',
+    led: '指示灯',
+    slider: '滑块',
+    switch: '开关',
+    gauge: '仪表盘',
+    image: '图片',
+    chart: '图表'
+};
+
 const inputStyle = {
     fontFamily: FONT,
     fontSize: 12,
@@ -78,7 +92,6 @@ const panelStyle = {
     overflow: 'hidden'
 };
 
-
 class ScreenDesigner extends React.Component {
     constructor (props) {
         super(props);
@@ -90,6 +103,9 @@ class ScreenDesigner extends React.Component {
             'handleAddWidgetClick',
             'handleDeleteWidget',
             'handleWidgetFieldCommit',
+            'handleWidgetBoolChange',
+            'handleWidgetSelectChange',
+            'handleSetBinding',
             'handlePageFieldCommit',
             'handleWidgetMouseDown',
             'handleCanvasMouseDown',
@@ -100,22 +116,27 @@ class ScreenDesigner extends React.Component {
         ]);
         this.state = {zoom: 1, drag: null};
     }
+
     componentDidMount () {
         window.addEventListener('keydown', this.handleKeyDown);
     }
+
     componentWillUnmount () {
         window.removeEventListener('keydown', this.handleKeyDown);
         this.stopDragListeners();
     }
+
     getPage () {
         const pages = sortedPages(this.props.project);
         return findPage(this.props.project, this.props.activePageId) || pages[0] || null;
     }
+
     getSelected () {
         const page = this.getPage();
         const ids = this.props.selectedWidgetIds;
         return page && ids.length ? findWidget(page, ids[0]) : null;
     }
+
     stopDragListeners () {
         window.removeEventListener('mousemove', this.handleWindowMouseMove);
         window.removeEventListener('mouseup', this.handleWindowMouseUp);
@@ -126,16 +147,19 @@ class ScreenDesigner extends React.Component {
         const r = buildAddPageActions(this.props.project);
         if (dispatchPatch(r.actions).applied) setActivePage(r.pageId);
     }
+
     handleDuplicatePage () {
         const page = this.getPage();
         const r = page && buildDuplicatePageActions(this.props.project, page.id);
         if (r && dispatchPatch(r.actions).applied) setActivePage(r.pageId);
     }
+
     handleDeletePage () {
         const page = this.getPage();
         const r = page && buildDeletePageActions(this.props.project, page.id);
         if (r && dispatchPatch(r.actions).applied && r.pageId) setActivePage(r.pageId);
     }
+
     handleThumbClick (e) {
         setActivePage(e.currentTarget.getAttribute('data-page-id'));
     }
@@ -147,22 +171,43 @@ class ScreenDesigner extends React.Component {
         const r = buildAddWidgetActions(page, e.currentTarget.getAttribute('data-widget-type'));
         if (dispatchPatch(r.actions).applied) setSelection([r.widgetId]);
     }
+
     handleDeleteWidget () {
         const selected = this.getSelected();
         if (!selected) return;
         if (dispatchPatch(buildRemoveWidgetActions(selected.id)).applied) setSelection([]);
     }
+
     handleWidgetFieldCommit (field, value) {
         const selected = this.getSelected();
         if (!selected) return;
         const actions = buildUpdateWidgetActions(selected, field, value);
         if (actions.length) dispatchPatch(actions);
     }
+
+    handleWidgetBoolChange (e) {
+        const field = e.currentTarget.getAttribute('data-field');
+        this.handleWidgetFieldCommit(field, e.target.checked);
+    }
+
+    handleWidgetSelectChange (e) {
+        const field = e.currentTarget.getAttribute('data-field');
+        this.handleWidgetFieldCommit(field, e.target.value);
+    }
+
+    handleSetBinding (property, binding) {
+        const selected = this.getSelected();
+        if (!selected) return;
+        const actions = buildSetBindingActions(selected, property, binding);
+        if (actions.length) dispatchPatch(actions);
+    }
+
     handlePageFieldCommit (field, value) {
         const page = this.getPage();
         if (!page) return;
         dispatchPatch([{type: 'ui.update_page', pageId: page.id, patch: {[field]: value}}]);
     }
+
     handleZoomChange (e) {
         this.setState({zoom: Number(e.target.value)});
     }
@@ -190,9 +235,11 @@ class ScreenDesigner extends React.Component {
         window.addEventListener('mousemove', this.handleWindowMouseMove);
         window.addEventListener('mouseup', this.handleWindowMouseUp);
     }
+
     handleCanvasMouseDown (e) {
         if (e.target === e.currentTarget || e.target.getAttribute('data-canvas-bg') === 'true') setSelection([]);
     }
+
     handleWindowMouseMove (e) {
         const d = this.state.drag;
         if (!d) return;
@@ -204,6 +251,7 @@ class ScreenDesigner extends React.Component {
             })
         });
     }
+
     handleWindowMouseUp (e) {
         const d = this.state.drag;
         this.stopDragListeners();
@@ -219,6 +267,7 @@ class ScreenDesigner extends React.Component {
         const actions = buildMoveWidgetActions(widget, d.origX + dx, d.origY + dy, page);
         if (actions.length) dispatchPatch(actions);
     }
+
     handleKeyDown (e) {
         const tag = e.target && e.target.tagName;
         if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
@@ -241,7 +290,6 @@ class ScreenDesigner extends React.Component {
                                 key={w.id}
                                 data-testid={`designer-widget-hit-${w.id}`}
                                 data-widget-id={w.id}
-                                onMouseDown={this.handleWidgetMouseDown}
                                 style={{
                                     position: 'absolute',
                                     left: shown.x,
@@ -251,13 +299,14 @@ class ScreenDesigner extends React.Component {
                                     cursor: w.locked ? 'not-allowed' : 'move',
                                     zIndex: 1000 + (w.zIndex || 0)
                                 }}
+                                onMouseDown={this.handleWidgetMouseDown}
                             />
                         );
                     })}
                 {previewWidget ? (
                     <div
-                        data-testid="designer-selection-outline"
                         data-dragging={drag ? 'true' : 'false'}
+                        data-testid="designer-selection-outline"
                         style={{
                             position: 'absolute',
                             left: previewWidget.x - 2,
@@ -272,62 +321,25 @@ class ScreenDesigner extends React.Component {
                             boxShadow: '0 0 0 1px rgba(255,255,255,0.8)'
                         }}
                     >
-                        <span
-                            data-handle="tl"
-                            style={{
-                                position: 'absolute',
-                                left: -4,
-                                top: -4,
-                                width: 8,
-                                height: 8,
-                                borderRadius: 2,
-                                backgroundColor: C.white,
-                                border: `2px solid ${C.blue}`,
-                                boxSizing: 'border-box'
-                            }}
-                        />
-                        <span
-                            data-handle="tr"
-                            style={{
-                                position: 'absolute',
-                                right: -4,
-                                top: -4,
-                                width: 8,
-                                height: 8,
-                                borderRadius: 2,
-                                backgroundColor: C.white,
-                                border: `2px solid ${C.blue}`,
-                                boxSizing: 'border-box'
-                            }}
-                        />
-                        <span
-                            data-handle="bl"
-                            style={{
-                                position: 'absolute',
-                                left: -4,
-                                bottom: -4,
-                                width: 8,
-                                height: 8,
-                                borderRadius: 2,
-                                backgroundColor: C.white,
-                                border: `2px solid ${C.blue}`,
-                                boxSizing: 'border-box'
-                            }}
-                        />
-                        <span
-                            data-handle="br"
-                            style={{
-                                position: 'absolute',
-                                right: -4,
-                                bottom: -4,
-                                width: 8,
-                                height: 8,
-                                borderRadius: 2,
-                                backgroundColor: C.white,
-                                border: `2px solid ${C.blue}`,
-                                boxSizing: 'border-box'
-                            }}
-                        />
+                        {['tl', 'tr', 'bl', 'br'].map(pos => (
+                            <span
+                                key={pos}
+                                data-handle={pos}
+                                style={{
+                                    position: 'absolute',
+                                    left: pos[1] === 'l' ? -4 : 'auto',
+                                    right: pos[1] === 'r' ? -4 : 'auto',
+                                    top: pos[0] === 't' ? -4 : 'auto',
+                                    bottom: pos[0] === 'b' ? -4 : 'auto',
+                                    width: 8,
+                                    height: 8,
+                                    borderRadius: 2,
+                                    backgroundColor: C.white,
+                                    border: `2px solid ${C.blue}`,
+                                    boxSizing: 'border-box'
+                                }}
+                            />
+                        ))}
                         <span
                             data-testid="designer-selection-label"
                             style={{
@@ -351,7 +363,506 @@ class ScreenDesigner extends React.Component {
         );
     }
 
-    renderProperties (page, selected) {
+    renderTypeSpecificFields (selected, pages) {
+        const style = selected.style || {};
+        const props = selected.props || {};
+        const commit = this.handleWidgetFieldCommit;
+        const type = selected.type;
+
+        if (type === 'label' || type === 'button') {
+            return (
+                <React.Fragment>
+                    <Field label="文本">
+                        <CommitInput
+                            field="text"
+                            testId="designer-prop-text"
+                            value={isNil(props.text) ? '' : String(props.text)}
+                            onCommit={commit}
+                        />
+                    </Field>
+                    <Field label="文字颜色">
+                        <ColorInput
+                            field="textColor"
+                            testId="designer-prop-text-color"
+                            value={style.textColor}
+                            onCommit={commit}
+                        />
+                    </Field>
+                    <Field label="字号">
+                        <CommitInput
+                            field="fontSize"
+                            min={1}
+                            testId="designer-prop-font-size"
+                            type="number"
+                            value={style.fontSize || 14}
+                            onCommit={commit}
+                        />
+                    </Field>
+                    <Field label="背景颜色">
+                        <ColorInput
+                            field="backgroundColor"
+                            testId="designer-prop-bg-color"
+                            value={style.backgroundColor}
+                            onCommit={commit}
+                        />
+                    </Field>
+                    <Field label="圆角">
+                        <CommitInput
+                            field="borderRadius"
+                            min={0}
+                            testId="designer-prop-border-radius"
+                            type="number"
+                            value={isNil(style.borderRadius) ? 0 : style.borderRadius}
+                            onCommit={commit}
+                        />
+                    </Field>
+                    {type === 'button' ? (
+                        <Field label="点击切页">
+                            <select
+                                data-field="navigatePageId"
+                                data-testid="designer-prop-navigate-page"
+                                style={inputStyle}
+                                value={props.navigatePageId || ''}
+                                onChange={this.handleWidgetSelectChange}
+                            >
+                                <option value="">{'无动作'}</option>
+                                {pages.map(p => (
+                                    <option
+                                        key={p.id}
+                                        value={p.id}
+                                    >
+                                        {p.name}
+                                    </option>
+                                ))}
+                            </select>
+                        </Field>
+                    ) : null}
+                </React.Fragment>
+            );
+        }
+
+        if (type === 'rect') {
+            return (
+                <React.Fragment>
+                    <Field label="背景颜色">
+                        <ColorInput
+                            field="backgroundColor"
+                            testId="designer-prop-bg-color"
+                            value={style.backgroundColor}
+                            onCommit={commit}
+                        />
+                    </Field>
+                    <Field label="边框颜色">
+                        <ColorInput
+                            field="borderColor"
+                            testId="designer-prop-border-color"
+                            value={style.borderColor}
+                            onCommit={commit}
+                        />
+                    </Field>
+                    <Field label="边框宽">
+                        <CommitInput
+                            field="borderWidth"
+                            min={0}
+                            testId="designer-prop-border-width"
+                            type="number"
+                            value={isNil(style.borderWidth) ? 0 : style.borderWidth}
+                            onCommit={commit}
+                        />
+                    </Field>
+                    <Field label="圆角">
+                        <CommitInput
+                            field="borderRadius"
+                            min={0}
+                            testId="designer-prop-border-radius"
+                            type="number"
+                            value={isNil(style.borderRadius) ? 0 : style.borderRadius}
+                            onCommit={commit}
+                        />
+                    </Field>
+                </React.Fragment>
+            );
+        }
+
+        if (type === 'bar') {
+            return (
+                <React.Fragment>
+                    <Field label="进度颜色">
+                        <ColorInput
+                            field="backgroundColor"
+                            testId="designer-prop-bg-color"
+                            value={style.backgroundColor}
+                            onCommit={commit}
+                        />
+                    </Field>
+                    <Field label="轨道颜色">
+                        <ColorInput
+                            field="trackColor"
+                            testId="designer-prop-track-color"
+                            value={props.trackColor || '#334155'}
+                            onCommit={commit}
+                        />
+                    </Field>
+                    <Field label="当前值">
+                        <CommitInput
+                            field="value"
+                            testId="designer-prop-value"
+                            type="number"
+                            value={isNil(props.value) ? 0 : Number(props.value)}
+                            onCommit={commit}
+                        />
+                    </Field>
+                    <Field label="最小值">
+                        <CommitInput
+                            field="min"
+                            testId="designer-prop-min"
+                            type="number"
+                            value={isNil(props.min) ? 0 : Number(props.min)}
+                            onCommit={commit}
+                        />
+                    </Field>
+                    <Field label="最大值">
+                        <CommitInput
+                            field="max"
+                            testId="designer-prop-max"
+                            type="number"
+                            value={isNil(props.max) ? 100 : Number(props.max)}
+                            onCommit={commit}
+                        />
+                    </Field>
+                </React.Fragment>
+            );
+        }
+
+        if (type === 'led') {
+            return (
+                <React.Fragment>
+                    <Field label="默认亮起">
+                        <input
+                            checked={Boolean(props.on)}
+                            data-field="on"
+                            data-testid="designer-prop-on"
+                            type="checkbox"
+                            onChange={this.handleWidgetBoolChange}
+                        />
+                    </Field>
+                    <Field label="亮起颜色">
+                        <ColorInput
+                            field="onColor"
+                            testId="designer-prop-on-color"
+                            value={props.onColor || '#22C55E'}
+                            onCommit={commit}
+                        />
+                    </Field>
+                    <Field label="熄灭颜色">
+                        <ColorInput
+                            field="offColor"
+                            testId="designer-prop-off-color"
+                            value={props.offColor || '#475569'}
+                            onCommit={commit}
+                        />
+                    </Field>
+                </React.Fragment>
+            );
+        }
+
+        if (type === 'slider') {
+            return (
+                <React.Fragment>
+                    <Field label="当前值">
+                        <CommitInput
+                            field="value"
+                            testId="designer-prop-value"
+                            type="number"
+                            value={isNil(props.value) ? 50 : Number(props.value)}
+                            onCommit={commit}
+                        />
+                    </Field>
+                    <Field label="最小值">
+                        <CommitInput
+                            field="min"
+                            testId="designer-prop-min"
+                            type="number"
+                            value={isNil(props.min) ? 0 : Number(props.min)}
+                            onCommit={commit}
+                        />
+                    </Field>
+                    <Field label="最大值">
+                        <CommitInput
+                            field="max"
+                            testId="designer-prop-max"
+                            type="number"
+                            value={isNil(props.max) ? 100 : Number(props.max)}
+                            onCommit={commit}
+                        />
+                    </Field>
+                    <Field label="步进">
+                        <CommitInput
+                            field="step"
+                            min={1}
+                            testId="designer-prop-step"
+                            type="number"
+                            value={isNil(props.step) ? 1 : Number(props.step)}
+                            onCommit={commit}
+                        />
+                    </Field>
+                    <Field label="滑块颜色">
+                        <ColorInput
+                            field="textColor"
+                            testId="designer-prop-text-color"
+                            value={style.textColor || '#4C97FF'}
+                            onCommit={commit}
+                        />
+                    </Field>
+                    <Field label="轨道颜色">
+                        <ColorInput
+                            field="backgroundColor"
+                            testId="designer-prop-bg-color"
+                            value={style.backgroundColor || '#334155'}
+                            onCommit={commit}
+                        />
+                    </Field>
+                </React.Fragment>
+            );
+        }
+
+        if (type === 'switch') {
+            return (
+                <React.Fragment>
+                    <Field label="默认开启">
+                        <input
+                            checked={Boolean(props.checked)}
+                            data-field="checked"
+                            data-testid="designer-prop-checked"
+                            type="checkbox"
+                            onChange={this.handleWidgetBoolChange}
+                        />
+                    </Field>
+                    <Field label="开启颜色">
+                        <ColorInput
+                            field="backgroundColor"
+                            testId="designer-prop-bg-color"
+                            value={style.backgroundColor || '#22C55E'}
+                            onCommit={commit}
+                        />
+                    </Field>
+                </React.Fragment>
+            );
+        }
+
+        if (type === 'gauge' || type === 'arc') {
+            return (
+                <React.Fragment>
+                    <Field label="当前值">
+                        <CommitInput
+                            field="value"
+                            testId="designer-prop-value"
+                            type="number"
+                            value={isNil(props.value) ? 45 : Number(props.value)}
+                            onCommit={commit}
+                        />
+                    </Field>
+                    <Field label="最小值">
+                        <CommitInput
+                            field="min"
+                            testId="designer-prop-min"
+                            type="number"
+                            value={isNil(props.min) ? 0 : Number(props.min)}
+                            onCommit={commit}
+                        />
+                    </Field>
+                    <Field label="最大值">
+                        <CommitInput
+                            field="max"
+                            testId="designer-prop-max"
+                            type="number"
+                            value={isNil(props.max) ? 100 : Number(props.max)}
+                            onCommit={commit}
+                        />
+                    </Field>
+                    <Field label="单位">
+                        <CommitInput
+                            field="unit"
+                            testId="designer-prop-unit"
+                            value={isNil(props.unit) ? '' : String(props.unit)}
+                            onCommit={commit}
+                        />
+                    </Field>
+                    <Field label="起始角">
+                        <CommitInput
+                            field="startAngle"
+                            testId="designer-prop-start-angle"
+                            type="number"
+                            value={isNil(props.startAngle) ? 135 : Number(props.startAngle)}
+                            onCommit={commit}
+                        />
+                    </Field>
+                    <Field label="结束角">
+                        <CommitInput
+                            field="endAngle"
+                            testId="designer-prop-end-angle"
+                            type="number"
+                            value={isNil(props.endAngle) ? 405 : Number(props.endAngle)}
+                            onCommit={commit}
+                        />
+                    </Field>
+                    <Field label="指针颜色">
+                        <ColorInput
+                            field="textColor"
+                            testId="designer-prop-text-color"
+                            value={style.textColor || '#38BDF8'}
+                            onCommit={commit}
+                        />
+                    </Field>
+                    <Field label="背景颜色">
+                        <ColorInput
+                            field="backgroundColor"
+                            testId="designer-prop-bg-color"
+                            value={style.backgroundColor || '#1E293B'}
+                            onCommit={commit}
+                        />
+                    </Field>
+                </React.Fragment>
+            );
+        }
+
+        if (type === 'image') {
+            return (
+                <React.Fragment>
+                    <Field label="图片路径">
+                        <CommitInput
+                            field="src"
+                            testId="designer-prop-src"
+                            value={isNil(props.src) ? '' : String(props.src)}
+                            onCommit={commit}
+                        />
+                    </Field>
+                    <Field label="替代文本">
+                        <CommitInput
+                            field="alt"
+                            testId="designer-prop-alt"
+                            value={isNil(props.alt) ? '' : String(props.alt)}
+                            onCommit={commit}
+                        />
+                    </Field>
+                    <Field label="适配模式">
+                        <select
+                            data-field="fit"
+                            data-testid="designer-prop-fit"
+                            style={inputStyle}
+                            value={props.fit || 'contain'}
+                            onChange={this.handleWidgetSelectChange}
+                        >
+                            <option value="contain">{'包含 (contain)'}</option>
+                            <option value="cover">{'铺满 (cover)'}</option>
+                            <option value="fill">{'拉伸 (fill)'}</option>
+                        </select>
+                    </Field>
+                    <Field label="背景颜色">
+                        <ColorInput
+                            field="backgroundColor"
+                            testId="designer-prop-bg-color"
+                            value={style.backgroundColor || '#1E293B'}
+                            onCommit={commit}
+                        />
+                    </Field>
+                </React.Fragment>
+            );
+        }
+
+        if (type === 'chart') {
+            return (
+                <React.Fragment>
+                    <Field label="图表类型">
+                        <select
+                            data-field="chartType"
+                            data-testid="designer-prop-chart-type"
+                            style={inputStyle}
+                            value={props.chartType || 'line'}
+                            onChange={this.handleWidgetSelectChange}
+                        >
+                            <option value="line">{'折线图 (line)'}</option>
+                            <option value="bar">{'柱状图 (bar)'}</option>
+                        </select>
+                    </Field>
+                    <Field label="当前值">
+                        <CommitInput
+                            field="value"
+                            testId="designer-prop-value"
+                            type="number"
+                            value={isNil(props.value) ? 50 : Number(props.value)}
+                            onCommit={commit}
+                        />
+                    </Field>
+                    <Field label="最小值">
+                        <CommitInput
+                            field="min"
+                            testId="designer-prop-min"
+                            type="number"
+                            value={isNil(props.min) ? 0 : Number(props.min)}
+                            onCommit={commit}
+                        />
+                    </Field>
+                    <Field label="最大值">
+                        <CommitInput
+                            field="max"
+                            testId="designer-prop-max"
+                            type="number"
+                            value={isNil(props.max) ? 100 : Number(props.max)}
+                            onCommit={commit}
+                        />
+                    </Field>
+                    <Field label="点数">
+                        <CommitInput
+                            field="pointCount"
+                            min={2}
+                            testId="designer-prop-point-count"
+                            type="number"
+                            value={isNil(props.pointCount) ? 12 : Number(props.pointCount)}
+                            onCommit={commit}
+                        />
+                    </Field>
+                    <Field label="序列数据">
+                        <CommitInput
+                            field="data"
+                            testId="designer-prop-data"
+                            value={isNil(props.data) ? '' : String(props.data)}
+                            onCommit={commit}
+                        />
+                    </Field>
+                    <Field label="曲线颜色">
+                        <ColorInput
+                            field="textColor"
+                            testId="designer-prop-text-color"
+                            value={style.textColor || '#38BDF8'}
+                            onCommit={commit}
+                        />
+                    </Field>
+                    <Field label="背景颜色">
+                        <ColorInput
+                            field="backgroundColor"
+                            testId="designer-prop-bg-color"
+                            value={style.backgroundColor || '#0F172A'}
+                            onCommit={commit}
+                        />
+                    </Field>
+                </React.Fragment>
+            );
+        }
+
+        return (
+            <Field label="背景颜色">
+                <ColorInput
+                    field="backgroundColor"
+                    testId="designer-prop-bg-color"
+                    value={style.backgroundColor}
+                    onCommit={commit}
+                />
+            </Field>
+        );
+    }
+
+    renderProperties (page, selected, pages) {
         if (!selected) {
             return (
                 <React.Fragment>
@@ -373,15 +884,13 @@ class ScreenDesigner extends React.Component {
                         />
                     </Field>
                     <Field label="尺寸">
-                        <span style={{fontSize: 12}}>{`${page.width} × ${page.height}`}</span>
+                        <span style={{fontSize: 12}}>{ `${page.width} × ${page.height}` }</span>
                     </Field>
                 </React.Fragment>
             );
         }
-        const style = selected.style || {};
-        const props = selected.props || {};
-        const isText = selected.type === 'label' || selected.type === 'button';
         const commit = this.handleWidgetFieldCommit;
+        const variables = (this.props.project && this.props.project.logic && this.props.project.logic.variables) || [];
         return (
             <React.Fragment>
                 <div
@@ -390,11 +899,19 @@ class ScreenDesigner extends React.Component {
                 >
                     {`${WIDGET_LABELS[selected.type] || selected.type} · ${selected.name}`}
                 </div>
+                <Field label="名称">
+                    <CommitInput
+                        field="name"
+                        testId="designer-prop-name"
+                        value={selected.name}
+                        onCommit={commit}
+                    />
+                </Field>
                 <Field label="X">
                     <CommitInput
                         field="x"
-                        type="number"
                         testId="designer-prop-x"
+                        type="number"
                         value={selected.x}
                         onCommit={commit}
                     />
@@ -402,8 +919,8 @@ class ScreenDesigner extends React.Component {
                 <Field label="Y">
                     <CommitInput
                         field="y"
-                        type="number"
                         testId="designer-prop-y"
+                        type="number"
                         value={selected.y}
                         onCommit={commit}
                     />
@@ -411,9 +928,9 @@ class ScreenDesigner extends React.Component {
                 <Field label="宽">
                     <CommitInput
                         field="width"
-                        type="number"
                         min={1}
                         testId="designer-prop-width"
+                        type="number"
                         value={selected.width}
                         onCommit={commit}
                     />
@@ -421,87 +938,22 @@ class ScreenDesigner extends React.Component {
                 <Field label="高">
                     <CommitInput
                         field="height"
-                        type="number"
                         min={1}
                         testId="designer-prop-height"
+                        type="number"
                         value={selected.height}
                         onCommit={commit}
                     />
                 </Field>
-                {isText ? (
-                    <React.Fragment>
-                        <Field label="文本">
-                            <CommitInput
-                                field="text"
-                                testId="designer-prop-text"
-                                value={isNil(props.text) ? '' : String(props.text)}
-                                onCommit={commit}
-                            />
-                        </Field>
-                        <Field label="文字颜色">
-                            <ColorInput
-                                field="textColor"
-                                testId="designer-prop-text-color"
-                                value={style.textColor}
-                                onCommit={commit}
-                            />
-                        </Field>
-                        <Field label="字号">
-                            <CommitInput
-                                field="fontSize"
-                                type="number"
-                                min={1}
-                                testId="designer-prop-font-size"
-                                value={style.fontSize || 14}
-                                onCommit={commit}
-                            />
-                        </Field>
-                    </React.Fragment>
-                ) : null}
-                {selected.type === 'label' ? null : (
-                    <Field label={selected.type === 'bar' ? '进度颜色' : '背景颜色'}>
-                        <ColorInput
-                            field="backgroundColor"
-                            testId="designer-prop-bg-color"
-                            value={style.backgroundColor}
-                            onCommit={commit}
-                        />
-                    </Field>
-                )}
-                {selected.type === 'bar' ? (
-                    <React.Fragment>
-                        <Field label="当前值">
-                            <CommitInput
-                                field="value"
-                                type="number"
-                                testId="designer-prop-value"
-                                value={isNil(props.value) ? 0 : Number(props.value)}
-                                onCommit={commit}
-                            />
-                        </Field>
-                        <Field label="最小值">
-                            <CommitInput
-                                field="min"
-                                type="number"
-                                testId="designer-prop-min"
-                                value={isNil(props.min) ? 0 : Number(props.min)}
-                                onCommit={commit}
-                            />
-                        </Field>
-                        <Field label="最大值">
-                            <CommitInput
-                                field="max"
-                                type="number"
-                                testId="designer-prop-max"
-                                value={isNil(props.max) ? 100 : Number(props.max)}
-                                onCommit={commit}
-                            />
-                        </Field>
-                    </React.Fragment>
-                ) : null}
+                {this.renderTypeSpecificFields(selected, pages)}
+                <BindingEditor
+                    variables={variables}
+                    widget={selected}
+                    onSetBinding={this.handleSetBinding}
+                />
                 <button
                     data-testid="designer-widget-delete"
-                    style={Object.assign({}, buttonStyle('default'), {marginTop: 8, width: '100%'})}
+                    style={Object.assign({}, buttonStyle('default'), {marginTop: 10, width: '100%'})}
                     onClick={this.handleDeleteWidget}
                 >
                     {'删除控件'}
@@ -557,25 +1009,25 @@ class ScreenDesigner extends React.Component {
                         <button
                             data-testid="designer-page-add"
                             style={Object.assign({}, buttonStyle('primary'), {marginRight: 4, marginBottom: 4})}
-                            onClick={this.handleAddPage}
                             title="新建页面"
+                            onClick={this.handleAddPage}
                         >
                             {'+ 新建'}
                         </button>
                         <button
                             data-testid="designer-page-duplicate"
                             style={Object.assign({}, buttonStyle('default'), {marginRight: 4, marginBottom: 4})}
-                            onClick={this.handleDuplicatePage}
                             title="复制当前页面"
+                            onClick={this.handleDuplicatePage}
                         >
                             {'复制'}
                         </button>
                         <button
                             data-testid="designer-page-delete"
-                            style={Object.assign({}, buttonStyle('default', pages.length <= 1), {marginBottom: 4})}
                             disabled={pages.length <= 1}
-                            onClick={this.handleDeletePage}
+                            style={Object.assign({}, buttonStyle('default', pages.length <= 1), {marginBottom: 4})}
                             title={pages.length <= 1 ? '最后一页不可删除' : '删除当前页面'}
+                            onClick={this.handleDeletePage}
                         >
                             {'删除'}
                         </button>
@@ -586,10 +1038,9 @@ class ScreenDesigner extends React.Component {
                             return (
                                 <div
                                     key={p.id}
-                                    data-testid={`designer-page-thumb-${p.id}`}
-                                    data-page-id={p.id}
                                     data-active={active ? 'true' : 'false'}
-                                    onClick={this.handleThumbClick}
+                                    data-page-id={p.id}
+                                    data-testid={`designer-page-thumb-${p.id}`}
                                     style={{
                                         display: 'flex',
                                         alignItems: 'flex-start',
@@ -600,6 +1051,7 @@ class ScreenDesigner extends React.Component {
                                         backgroundColor: active ? C.primary : 'transparent',
                                         border: `2px solid ${active ? C.blue : 'transparent'}`
                                     }}
+                                    onClick={this.handleThumbClick}
                                 >
                                     <span
                                         style={{
@@ -629,9 +1081,9 @@ class ScreenDesigner extends React.Component {
                                             }}
                                         >
                                             <ScreenRenderer
+                                                mode="design"
                                                 page={p}
                                                 scale={THUMB_WIDTH / (p.width || 240)}
-                                                mode="design"
                                             />
                                         </div>
                                         <span
@@ -666,16 +1118,17 @@ class ScreenDesigner extends React.Component {
                             padding: '6px 10px',
                             backgroundColor: C.secondary,
                             borderBottom: `1px solid ${C.tertiary}`,
-                            flexWrap: 'wrap'
+                            flexWrap: 'wrap',
+                            rowGap: 4
                         }}
                     >
                         <span style={{fontSize: 12, fontWeight: 'bold', marginRight: 8}}>{'添加控件'}</span>
-                        {P1_WIDGET_TYPES.map(type => (
+                        {COMMON_WIDGET_TYPES.map(type => (
                             <button
                                 key={type}
                                 data-testid={`designer-add-${type}`}
                                 data-widget-type={type}
-                                style={Object.assign({}, buttonStyle('default'), {marginRight: 6})}
+                                style={Object.assign({}, buttonStyle('default'), {marginRight: 6, marginBottom: 2})}
                                 onClick={this.handleAddWidgetClick}
                             >
                                 {`+ ${WIDGET_LABELS[type]}`}
@@ -685,9 +1138,9 @@ class ScreenDesigner extends React.Component {
                         <span style={{fontSize: 12, marginRight: 6}}>{'缩放'}</span>
                         <select
                             data-testid="designer-zoom"
+                            style={Object.assign({}, inputStyle, {width: 72})}
                             value={zoom}
                             onChange={this.handleZoomChange}
-                            style={Object.assign({}, inputStyle, {width: 72})}
                         >
                             {ZOOM_PRESETS.map(z => (
                                 <option
@@ -700,9 +1153,8 @@ class ScreenDesigner extends React.Component {
                         </select>
                     </div>
                     <div
-                        data-testid="designer-canvas-workspace"
                         data-canvas-bg="true"
-                        onMouseDown={this.handleCanvasMouseDown}
+                        data-testid="designer-canvas-workspace"
                         style={{
                             flex: 1,
                             overflow: 'auto',
@@ -714,6 +1166,7 @@ class ScreenDesigner extends React.Component {
                             backgroundImage: 'radial-gradient(#D9E3F2 1px, transparent 1px)',
                             backgroundSize: '16px 16px'
                         }}
+                        onMouseDown={this.handleCanvasMouseDown}
                     >
                         <div
                             data-canvas-bg="true"
@@ -726,10 +1179,10 @@ class ScreenDesigner extends React.Component {
                             }}
                         >
                             <ScreenRenderer
-                                page={displayPage}
-                                scale={zoom}
                                 mode="design"
                                 overlay={this.renderOverlay(page, previewWidget)}
+                                page={displayPage}
+                                scale={zoom}
                             />
                         </div>
                     </div>
@@ -753,11 +1206,11 @@ class ScreenDesigner extends React.Component {
                 {/* 右侧：属性栏 */}
                 <div
                     data-testid="designer-property-panel"
-                    style={Object.assign({}, panelStyle, {width: 220, flexShrink: 0})}
+                    style={Object.assign({}, panelStyle, {width: 240, flexShrink: 0})}
                 >
                     <SectionTitle>{'属性'}</SectionTitle>
                     <div style={{padding: 10, overflowY: 'auto', flex: 1}}>
-                        {this.renderProperties(page, selected)}
+                        {this.renderProperties(page, selected, pages)}
                     </div>
                 </div>
             </div>
@@ -766,7 +1219,11 @@ class ScreenDesigner extends React.Component {
 }
 
 ScreenDesigner.propTypes = {
-    project: PropTypes.shape({}).isRequired,
+    project: PropTypes.shape({
+        logic: PropTypes.shape({
+            variables: PropTypes.arrayOf(PropTypes.shape({}))
+        })
+    }).isRequired,
     activePageId: PropTypes.string,
     selectedWidgetIds: PropTypes.arrayOf(PropTypes.string).isRequired
 };
@@ -778,10 +1235,10 @@ const ScreenDesignerMount = ({vm}) => {
     const selectedWidgetIds = useProject(s => s.selectedWidgetIds);
     return (
         <ScreenDesigner
-            vm={vm}
-            project={project}
             activePageId={activePageId}
+            project={project}
             selectedWidgetIds={selectedWidgetIds}
+            vm={vm}
         />
     );
 };

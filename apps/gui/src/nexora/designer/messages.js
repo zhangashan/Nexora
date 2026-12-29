@@ -1,10 +1,56 @@
 // 本模块文案，键以 nexora.designer. 开头
 const messages = {
     'zh-cn': {
-        'nexora.designer.screenDesigner': '屏幕设计器'
+        'nexora.designer.screenDesigner': '屏幕设计器',
+        'nexora.designer.widget.label': '文本',
+        'nexora.designer.widget.button': '按钮',
+        'nexora.designer.widget.rect': '矩形',
+        'nexora.designer.widget.bar': '进度条',
+        'nexora.designer.widget.led': '指示灯',
+        'nexora.designer.widget.slider': '滑块',
+        'nexora.designer.widget.switch': '开关',
+        'nexora.designer.widget.gauge': '仪表盘',
+        'nexora.designer.widget.image': '图片',
+        'nexora.designer.widget.chart': '图表',
+        'nexora.designer.bindings.title': '变量绑定',
+        'nexora.designer.bindings.empty': '暂无项目变量，请先在代码页创建变量',
+        'nexora.designer.bindings.add': '添加绑定',
+        'nexora.designer.bindings.remove': '解绑',
+        'nexora.designer.bindings.property': '属性',
+        'nexora.designer.bindings.variable': '变量',
+        'nexora.designer.bindings.direction': '方向',
+        'nexora.designer.bindings.format': '格式',
+        'nexora.designer.bindings.dir.read': '读取 (变量→控件)',
+        'nexora.designer.bindings.dir.write': '写入 (控件→变量)',
+        'nexora.designer.bindings.dir.two_way': '双向同步',
+        'nexora.designer.button.navigatePage': '点击切页',
+        'nexora.designer.button.navigateNone': '无动作'
     },
     'en': {
-        'nexora.designer.screenDesigner': 'Screen Designer'
+        'nexora.designer.screenDesigner': 'Screen Designer',
+        'nexora.designer.widget.label': 'Label',
+        'nexora.designer.widget.button': 'Button',
+        'nexora.designer.widget.rect': 'Rect',
+        'nexora.designer.widget.bar': 'Bar',
+        'nexora.designer.widget.led': 'LED',
+        'nexora.designer.widget.slider': 'Slider',
+        'nexora.designer.widget.switch': 'Switch',
+        'nexora.designer.widget.gauge': 'Gauge',
+        'nexora.designer.widget.image': 'Image',
+        'nexora.designer.widget.chart': 'Chart',
+        'nexora.designer.bindings.title': 'Variable Bindings',
+        'nexora.designer.bindings.empty': 'No project variables yet. Create variables in Code tab.',
+        'nexora.designer.bindings.add': 'Bind',
+        'nexora.designer.bindings.remove': 'Unbind',
+        'nexora.designer.bindings.property': 'Prop',
+        'nexora.designer.bindings.variable': 'Var',
+        'nexora.designer.bindings.direction': 'Dir',
+        'nexora.designer.bindings.format': 'Format',
+        'nexora.designer.bindings.dir.read': 'Read (Var -> Widget)',
+        'nexora.designer.bindings.dir.write': 'Write (Widget -> Var)',
+        'nexora.designer.bindings.dir.two_way': 'Two-way',
+        'nexora.designer.button.navigatePage': 'Navigate',
+        'nexora.designer.button.navigateNone': 'None'
     }
 };
 
