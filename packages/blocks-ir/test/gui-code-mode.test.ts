@@ -35,13 +35,19 @@ describe("代码模式组件", () => {
     expect(g.core.getCurrentView()).toBe("screen");
   });
 
-  it("视图为只读占位，含三组文件", () => {
+  it("视图含三组文件，逻辑源码支持同步回积木", () => {
     const out = html(g.CodeModeView);
-    for (const id of ["code-mode-code-mode-view", "code-mode-group-logic", "code-mode-group-user", "code-mode-group-generated", "code-mode-notice"]) {
+    for (const id of [
+      "code-mode-code-mode-view",
+      "code-mode-group-logic",
+      "code-mode-group-user",
+      "code-mode-group-generated",
+      "code-mode-notice",
+      "code-mode-sync-to-blocks",
+    ]) {
       expect(out).toContain(`data-testid="${id}"`);
     }
-    expect(out).toContain('aria-readonly="true"');
-    expect(out).not.toMatch(/<textarea|contenteditable/i);
+    expect(out).toContain("同步回积木");
   });
 
   it("文件列表来自项目模型", () => {

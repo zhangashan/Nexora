@@ -16,4 +16,6 @@ export * from "./conflict.js";
 export * from "./blockly-ir.js";
 export * from "./codegen-c.js";
 export * from "./parser-c.js";
+export * from "./espidf-parser-c.js";
+export * from "./code-blocks-sync.js";
 export * from "./engine.js";
