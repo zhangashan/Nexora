@@ -24,6 +24,63 @@ const DEFAULT_ALLOWED_ORIGINS: Array<string | RegExp> = [
   "http://127.0.0.1:5173",
 ];
 
+
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "::1", "localhost"]);
+const DEFAULT_MAX_SSE_CLIENTS = 16;
+
+function normalizeHostName(host: string): string {
+  return host.trim().toLowerCase().replace(/^\[|\]$/g, "");
+}
+
+function isLoopbackHost(host: string): boolean {
+  return LOOPBACK_HOSTS.has(normalizeHostName(host));
+}
+
+function assertLoopbackBindHost(host: string): void {
+  if (!isLoopbackHost(host)) {
+    throw new Error(
+      `LocalAgentServer 仅允许绑定回环地址 127.0.0.1 / ::1 / localhost，已拒绝 "${host}"`
+    );
+  }
+}
+
+function formatBaseUrl(host: string, port: number): string {
+  const normalized = normalizeHostName(host);
+  const rendered = normalized.includes(":") ? `[${normalized}]` : host;
+  return `http://${rendered}:${port}`;
+}
+
+/**
+ * 解析 Host 头中的主机名与端口，支持 IPv6 `[::1]:port`。
+ */
+function parseHostHeader(hostHeader: string): { hostname: string; port: number | null } | null {
+  const raw = hostHeader.trim();
+  if (!raw) return null;
+  if (raw.startsWith("[")) {
+    const end = raw.indexOf("]");
+    if (end <= 1) return null;
+    const hostname = raw.slice(1, end);
+    const rest = raw.slice(end + 1);
+    if (!rest) return { hostname, port: null };
+    if (!rest.startsWith(":")) return null;
+    const port = Number(rest.slice(1));
+    if (!Number.isInteger(port) || port <= 0 || port > 65535) return null;
+    return { hostname, port };
+  }
+  const colon = raw.lastIndexOf(":");
+  if (colon === -1) {
+    return { hostname: raw, port: null };
+  }
+  // 未加括号的 IPv6 不含端口时会有多个冒号
+  if (raw.indexOf(":") !== colon) {
+    return { hostname: raw, port: null };
+  }
+  const hostname = raw.slice(0, colon);
+  const port = Number(raw.slice(colon + 1));
+  if (!hostname || !Number.isInteger(port) || port <= 0 || port > 65535) return null;
+  return { hostname, port };
+}
+
 function safeCompareToken(provided: string, expected: string): boolean {
   const a = Buffer.from(provided, "utf8");
   const b = Buffer.from(expected, "utf8");
@@ -122,6 +179,8 @@ export class LocalAgentServer {
   private readonly version: string;
   private readonly maxBodyBytes: number;
   private readonly requireAuthOnHealth: boolean;
+  private readonly maxSseClients: number;
+  private readonly allowQueryToken: boolean;
   private readonly adapters: LocalAgentAdapters;
   private readonly sseClients = new Set<ServerResponse>();
   private server: Server | null = null;
@@ -131,12 +190,18 @@ export class LocalAgentServer {
 
   constructor(options: LocalAgentServerOptions = {}) {
     this.host = options.host ?? DEFAULT_HOST;
+    assertLoopbackBindHost(this.host);
     this.configuredPort = options.port ?? DEFAULT_PORT;
     this.token = options.token ?? randomBytes(24).toString("hex");
     this.allowedOrigins = options.allowedOrigins ?? DEFAULT_ALLOWED_ORIGINS;
     this.version = options.version ?? DEFAULT_VERSION;
     this.maxBodyBytes = options.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
     this.requireAuthOnHealth = options.requireAuthOnHealth ?? false;
+    this.maxSseClients =
+      typeof options.maxSseClients === "number" && options.maxSseClients > 0
+        ? Math.floor(options.maxSseClients)
+        : DEFAULT_MAX_SSE_CLIENTS;
+    this.allowQueryToken = options.allowQueryToken === true;
     this.adapters = options.adapters ?? {};
   }
 
@@ -151,7 +216,7 @@ export class LocalAgentServer {
     return {
       host: this.host,
       port: this.activePort,
-      baseUrl: `http://${this.host}:${this.activePort}`,
+      baseUrl: formatBaseUrl(this.host, this.activePort),
     };
   }
 
@@ -162,6 +227,8 @@ export class LocalAgentServer {
         return { ...addr, token: this.token };
       }
     }
+
+    assertLoopbackBindHost(this.host);
 
     const server = createServer((req, res) => {
       void this.handleRequest(req, res);
@@ -188,7 +255,7 @@ export class LocalAgentServer {
     return {
       host: this.host,
       port: this.activePort,
-      baseUrl: `http://${this.host}:${this.activePort}`,
+      baseUrl: formatBaseUrl(this.host, this.activePort),
       token: this.token,
     };
   }
@@ -297,7 +364,28 @@ export class LocalAgentServer {
     return caps;
   }
 
+  private isHostHeaderAllowed(req: IncomingMessage): boolean {
+    const header = req.headers.host;
+    if (typeof header !== "string" || !header.trim()) {
+      return false;
+    }
+    const parsed = parseHostHeader(header);
+    if (!parsed || !isLoopbackHost(parsed.hostname)) {
+      return false;
+    }
+    const expectedPort = this.activePort || this.configuredPort;
+    if (parsed.port !== null && expectedPort && parsed.port !== expectedPort) {
+      return false;
+    }
+    return true;
+  }
+
   private async handleRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    if (!this.isHostHeaderAllowed(req)) {
+      sendError(res, 403, "HOST_NOT_ALLOWED", "Host 头不是允许的本地回环地址");
+      return;
+    }
+
     if (!this.applyCors(req, res)) {
       return;
     }
@@ -314,8 +402,14 @@ export class LocalAgentServer {
 
     try {
       if (method === "GET" && pathname === "/health") {
-        if (this.requireAuthOnHealth && !this.verifyAuth(req, url, false)) {
+        const authed = this.verifyAuth(req, url, false);
+        if (this.requireAuthOnHealth && !authed) {
           sendError(res, 401, "UNAUTHORIZED", "缺少或无效的本地 Agent 访问令牌");
+          return;
+        }
+        // 未鉴权时只返回最小存活信息，避免泄露版本、运行时长、能力与 SSE 连接数。
+        if (!authed) {
+          sendJson(res, 200, { ok: true, status: "ok" });
           return;
         }
         const payload: LocalAgentHealthResponse = {
@@ -331,8 +425,12 @@ export class LocalAgentServer {
       }
 
       if (method === "GET" && pathname === "/events") {
-        if (!this.verifyAuth(req, url, true)) {
+        if (!this.verifyAuth(req, url, this.allowQueryToken)) {
           sendError(res, 401, "UNAUTHORIZED", "缺少或无效的本地 Agent 访问令牌");
+          return;
+        }
+        if (this.sseClients.size >= this.maxSseClients) {
+          sendError(res, 429, "TOO_MANY_SSE_CLIENTS", "SSE 连接数已达到上限");
           return;
         }
         this.handleSse(req, res);
@@ -456,15 +554,14 @@ export class LocalAgentServer {
       sendError(res, 404, "NOT_FOUND", `未知端点: ${method} ${pathname}`);
     } catch (err) {
       if (err instanceof LocalAgentError) {
+        if (err.status >= 500 && err.status !== 501) {
+          sendError(res, err.status, "INTERNAL_ERROR", "Internal server error");
+          return;
+        }
         sendError(res, err.status, err.code, err.message, err.details);
         return;
       }
-      sendError(
-        res,
-        500,
-        "INTERNAL_ERROR",
-        err instanceof Error ? err.message : String(err)
-      );
+      sendError(res, 500, "INTERNAL_ERROR", "Internal server error");
     }
   }
 

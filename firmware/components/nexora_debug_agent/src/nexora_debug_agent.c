@@ -497,15 +497,15 @@ size_t nexora_debug_agent_feed_bytes(
                     /* 计算 [2..9] + payload 的 CRC16-CCITT */
                     uint16_t crc = 0xFFFFu;
                     for (size_t k = 2u; k < NEXORA_PROTO_HEADER_SIZE; ++k) {
-                        crc ^= (uint16_t)p->header_buf[k] << 8;
+                        crc = (uint16_t)(crc ^ (uint16_t)((uint32_t)p->header_buf[k] << 8));
                         for (int bit = 0; bit < 8; ++bit) {
-                            crc = (crc & 0x8000u) ? (uint16_t)((crc << 1) ^ 0x1021u) : (uint16_t)(crc << 1);
+                            crc = (crc & 0x8000u) ? (uint16_t)(((uint32_t)crc << 1) ^ 0x1021u) : (uint16_t)((uint32_t)crc << 1);
                         }
                     }
                     for (size_t k = 0u; k < p->payload_len; ++k) {
-                        crc ^= (uint16_t)p->payload_buf[k] << 8;
+                        crc = (uint16_t)(crc ^ (uint16_t)((uint32_t)p->payload_buf[k] << 8));
                         for (int bit = 0; bit < 8; ++bit) {
-                            crc = (crc & 0x8000u) ? (uint16_t)((crc << 1) ^ 0x1021u) : (uint16_t)(crc << 1);
+                            crc = (crc & 0x8000u) ? (uint16_t)(((uint32_t)crc << 1) ^ 0x1021u) : (uint16_t)((uint32_t)crc << 1);
                         }
                     }
 

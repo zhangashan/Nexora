@@ -346,3 +346,261 @@ describe("PluginPackageManager", () => {
     expect(approvedCalls).toEqual(["pkg.nexora.gauge:ui:register,codegen:register"]);
   });
 });
+
+describe("SEC-12 远程插件 URL 与 SHA-256 强制校验", () => {
+  const tempDirs: string[] = [];
+  const servers: Server[] = [];
+
+  afterEach(async () => {
+    for (const server of servers.splice(0)) {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+    for (const dir of tempDirs.splice(0)) {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  async function startRegistry(handler: (req: import("node:http").IncomingMessage, res: import("node:http").ServerResponse) => void): Promise<string> {
+    const server = createServer(handler);
+    servers.push(server);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const port = (server.address() as AddressInfo).port;
+    return `http://127.0.0.1:${port}`;
+  }
+
+  function makeMgr(storageDir: string, extra: ConstructorParameters<typeof PluginPackageManager>[0] extends infer T ? Partial<T> : never = {}) {
+    return new PluginPackageManager({
+      storageDir,
+      registry: createPluginRegistry(),
+      hostVersion: "1.1.0",
+      currentPlatform: "linux",
+      targetMcu: "esp32s3",
+      ...extra,
+    });
+  }
+
+  it("拒绝非 HTTPS 且非回环的远程 URL", async () => {
+    const storageDir = await mkdtemp(path.join(os.tmpdir(), "nexora-sec12-url-"));
+    tempDirs.push(storageDir);
+    const mgr = makeMgr(storageDir);
+    await expect(mgr.installFromRemoteRegistry("http://example.com/index.json", "pkg.nexora.dht22")).rejects.toMatchObject({
+      code: "REMOTE_URL_NOT_ALLOWED",
+    });
+    await expect(mgr.installFromRemoteRegistry("file:///tmp/index.json", "pkg.nexora.dht22")).rejects.toMatchObject({
+      code: "REMOTE_URL_NOT_ALLOWED",
+    });
+    await expect(mgr.installFromRemoteRegistry("ftp://127.0.0.1/index.json", "pkg.nexora.dht22")).rejects.toMatchObject({
+      code: "REMOTE_URL_NOT_ALLOWED",
+    });
+  });
+
+  it("允许回环 http://127.0.0.1，并在 SHA-256 匹配时安装成功", async () => {
+    const storageDir = await mkdtemp(path.join(os.tmpdir(), "nexora-sec12-loop-"));
+    tempDirs.push(storageDir);
+    const remoteManifest = makeManifest({
+      id: "pkg.nexora.dht22",
+      name: "DHT22 Driver Pack",
+      version: "1.0.0",
+      permissions: ["hardware:register", "codegen:register"],
+      contributions: [makeDriverPlugin()],
+    });
+    const manifestJson = JSON.stringify(remoteManifest);
+    const sha256 = createHash("sha256").update(manifestJson, "utf8").digest("hex");
+    const base = await startRegistry((req, res) => {
+      if (req.url === "/index.json") {
+        res.setHeader("Content-Type", "application/json");
+        res.end(JSON.stringify({
+          registryVersion: "1.0.0",
+          updatedAt: "2026-12-29T00:00:00Z",
+          packages: [{
+            id: "pkg.nexora.dht22",
+            latestVersion: "1.0.0",
+            versions: { "1.0.0": { manifestUrl: "/manifests/dht22.json", sha256 } },
+          }],
+        }));
+        return;
+      }
+      if (req.url === "/manifests/dht22.json") {
+        res.end(manifestJson);
+        return;
+      }
+      res.statusCode = 404;
+      res.end("no");
+    });
+    const mgr = makeMgr(storageDir);
+    const record = await mgr.installFromRemoteRegistry(`${base}/index.json`, "pkg.nexora.dht22");
+    expect(record.manifest.id).toBe("pkg.nexora.dht22");
+  });
+
+  it("默认拒绝缺少 sha256 的 manifestUrl 与内嵌 manifest，显式 allowUnverifiedSha256 才放行缺失摘要", async () => {
+    const storageDir = await mkdtemp(path.join(os.tmpdir(), "nexora-sec12-miss-"));
+    tempDirs.push(storageDir);
+    const remoteManifest = makeManifest({
+      id: "pkg.nexora.dht22",
+      name: "DHT22 Driver Pack",
+      version: "1.0.0",
+      permissions: ["hardware:register", "codegen:register"],
+      contributions: [makeDriverPlugin()],
+    });
+    const manifestJson = JSON.stringify(remoteManifest);
+    const base = await startRegistry((req, res) => {
+      res.setHeader("Content-Type", "application/json");
+      if (req.url === "/url-index.json") {
+        res.end(JSON.stringify({
+          registryVersion: "1.0.0",
+          updatedAt: "2026-12-29T00:00:00Z",
+          packages: [{
+            id: "pkg.nexora.dht22",
+            latestVersion: "1.0.0",
+            versions: { "1.0.0": { manifestUrl: "/manifests/dht22.json" } },
+          }],
+        }));
+        return;
+      }
+      if (req.url === "/embedded-index.json") {
+        res.end(JSON.stringify({
+          registryVersion: "1.0.0",
+          updatedAt: "2026-12-29T00:00:00Z",
+          packages: [{
+            id: "pkg.nexora.dht22",
+            latestVersion: "1.0.0",
+            versions: { "1.0.0": { manifest: remoteManifest } },
+          }],
+        }));
+        return;
+      }
+      if (req.url === "/manifests/dht22.json") {
+        res.end(manifestJson);
+        return;
+      }
+      res.statusCode = 404;
+      res.end("no");
+    });
+
+    const strict = makeMgr(storageDir);
+    await expect(strict.installFromRemoteRegistry(`${base}/url-index.json`, "pkg.nexora.dht22")).rejects.toMatchObject({
+      code: "CHECKSUM_MISSING",
+    });
+    await expect(strict.installFromRemoteRegistry(`${base}/embedded-index.json`, "pkg.nexora.dht22")).rejects.toMatchObject({
+      code: "CHECKSUM_MISSING",
+    });
+
+    const relaxedDir = await mkdtemp(path.join(os.tmpdir(), "nexora-sec12-relax-"));
+    tempDirs.push(relaxedDir);
+    const relaxed = makeMgr(relaxedDir);
+    const urlRecord = await relaxed.installFromRemoteRegistry(`${base}/url-index.json`, "pkg.nexora.dht22", undefined, {
+      allowUnverifiedSha256: true,
+    });
+    expect(urlRecord.manifest.id).toBe("pkg.nexora.dht22");
+
+    const embeddedDir = await mkdtemp(path.join(os.tmpdir(), "nexora-sec12-embed-"));
+    tempDirs.push(embeddedDir);
+    const embedded = makeMgr(embeddedDir);
+    const embeddedRecord = await embedded.installFromRemoteRegistry(
+      `${base}/embedded-index.json`,
+      "pkg.nexora.dht22",
+      undefined,
+      { allowUnverifiedSha256: true }
+    );
+    expect(embeddedRecord.manifest.id).toBe("pkg.nexora.dht22");
+  });
+
+  it("拒绝不匹配的 sha256，并接受内嵌 manifest 的正确 SHA-256", async () => {
+    const storageDir = await mkdtemp(path.join(os.tmpdir(), "nexora-sec12-bad-"));
+    tempDirs.push(storageDir);
+    const remoteManifest = makeManifest({
+      id: "pkg.nexora.dht22",
+      name: "DHT22 Driver Pack",
+      version: "1.0.0",
+      permissions: ["hardware:register", "codegen:register"],
+      contributions: [makeDriverPlugin()],
+    });
+    const manifestJson = JSON.stringify(remoteManifest);
+    const goodEmbedded = createHash("sha256").update(JSON.stringify(remoteManifest), "utf8").digest("hex");
+    const bad = "0".repeat(64);
+    const base = await startRegistry((req, res) => {
+      res.setHeader("Content-Type", "application/json");
+      if (req.url === "/bad-url.json") {
+        res.end(JSON.stringify({
+          registryVersion: "1.0.0",
+          updatedAt: "2026-12-29T00:00:00Z",
+          packages: [{
+            id: "pkg.nexora.dht22",
+            latestVersion: "1.0.0",
+            versions: { "1.0.0": { manifestUrl: "/manifests/dht22.json", sha256: bad } },
+          }],
+        }));
+        return;
+      }
+      if (req.url === "/bad-embedded.json") {
+        res.end(JSON.stringify({
+          registryVersion: "1.0.0",
+          updatedAt: "2026-12-29T00:00:00Z",
+          packages: [{
+            id: "pkg.nexora.dht22",
+            latestVersion: "1.0.0",
+            versions: { "1.0.0": { manifest: remoteManifest, sha256: bad } },
+          }],
+        }));
+        return;
+      }
+      if (req.url === "/good-embedded.json") {
+        res.end(JSON.stringify({
+          registryVersion: "1.0.0",
+          updatedAt: "2026-12-29T00:00:00Z",
+          packages: [{
+            id: "pkg.nexora.dht22",
+            latestVersion: "1.0.0",
+            versions: { "1.0.0": { manifest: remoteManifest, sha256: goodEmbedded } },
+          }],
+        }));
+        return;
+      }
+      if (req.url === "/manifests/dht22.json") {
+        res.end(manifestJson);
+        return;
+      }
+      res.statusCode = 404;
+      res.end("no");
+    });
+
+    const mgr = makeMgr(storageDir);
+    await expect(mgr.installFromRemoteRegistry(`${base}/bad-url.json`, "pkg.nexora.dht22")).rejects.toMatchObject({
+      code: "CHECKSUM_MISMATCH",
+    });
+    await expect(
+      mgr.installFromRemoteRegistry(`${base}/bad-embedded.json`, "pkg.nexora.dht22", undefined, {
+        allowUnverifiedSha256: true,
+      })
+    ).rejects.toMatchObject({ code: "CHECKSUM_MISMATCH" });
+
+    const ok = await mgr.installFromRemoteRegistry(`${base}/good-embedded.json`, "pkg.nexora.dht22");
+    expect(ok.manifest.id).toBe("pkg.nexora.dht22");
+  });
+
+  it("拒绝指向非 HTTPS 外部地址的 manifestUrl", async () => {
+    const storageDir = await mkdtemp(path.join(os.tmpdir(), "nexora-sec12-murl-"));
+    tempDirs.push(storageDir);
+    const base = await startRegistry((req, res) => {
+      res.setHeader("Content-Type", "application/json");
+      res.end(JSON.stringify({
+        registryVersion: "1.0.0",
+        updatedAt: "2026-12-29T00:00:00Z",
+        packages: [{
+          id: "pkg.nexora.dht22",
+          latestVersion: "1.0.0",
+          versions: {
+            "1.0.0": {
+              manifestUrl: "http://example.com/manifest.json",
+              sha256: "a".repeat(64),
+            },
+          },
+        }],
+      }));
+    });
+    const mgr = makeMgr(storageDir);
+    await expect(mgr.installFromRemoteRegistry(`${base}/index.json`, "pkg.nexora.dht22")).rejects.toMatchObject({
+      code: "REMOTE_URL_NOT_ALLOWED",
+    });
+  });
+});

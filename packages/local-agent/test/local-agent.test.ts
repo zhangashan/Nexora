@@ -1,3 +1,4 @@
+import http from "node:http";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   LocalAgentClient,
@@ -256,6 +257,154 @@ describe("LocalAgentServer 与 LocalAgentClient", () => {
     expect(caught).toBeInstanceOf(LocalAgentError);
     expect((caught as LocalAgentError).status).toBe(500);
     expect((caught as LocalAgentError).code).toBe("INTERNAL_ERROR");
-    expect((caught as LocalAgentError).message).toContain("ESP-IDF 工具链未安装");
+    expect((caught as LocalAgentError).message).toBe("Internal server error");
+    expect((caught as LocalAgentError).message).not.toContain("ESP-IDF 工具链未安装");
+  });
+});
+
+describe("SEC-08 / SEC-09 / SEC-10 本地 Agent 加固", () => {
+  it("拒绝绑定非回环地址", () => {
+    expect(() => new LocalAgentServer({ host: "0.0.0.0", port: 0 })).toThrow(/回环/);
+    expect(() => new LocalAgentServer({ host: "192.168.1.10", port: 0 })).toThrow(/回环/);
+    expect(() => new LocalAgentServer({ host: "::", port: 0 })).toThrow(/回环/);
+  });
+
+  it("伪造 Host 头返回 403 HOST_NOT_ALLOWED", async () => {
+    const { baseUrl, port } = await startTestServer();
+    const spoofed = await new Promise<{ status: number; body: string }>((resolve, reject) => {
+      const req = http.request(
+        {
+          host: "127.0.0.1",
+          port,
+          path: "/health",
+          method: "GET",
+          headers: { Host: `evil.com:${port}` },
+        },
+        (res) => {
+          const chunks: Buffer[] = [];
+          res.on("data", (c) => chunks.push(c as Buffer));
+          res.on("end", () => {
+            resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString("utf8") });
+          });
+        }
+      );
+      req.on("error", reject);
+      req.end();
+    });
+    expect(spoofed.status).toBe(403);
+    const body = JSON.parse(spoofed.body) as { error: { code: string } };
+    expect(body.error.code).toBe("HOST_NOT_ALLOWED");
+    void baseUrl;
+  });
+
+  it("适配器抛出含内部路径的异常时，500 响应不泄露路径或原始错误", async () => {
+    const { baseUrl, token } = await startTestServer({
+      adapters: {
+        buildProject: async () => {
+          throw new Error("ENOENT: no such file or directory, open '/secret/path/foo.ts'");
+        },
+      },
+    });
+    const res = await fetch(`${baseUrl}/build`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ projectDir: "/tmp/demo" }),
+    });
+    expect(res.status).toBe(500);
+    const text = await res.text();
+    expect(text).not.toContain("/secret/path/foo.ts");
+    expect(text).not.toContain("ENOENT");
+    const body = JSON.parse(text) as { error: { code: string; message: string } };
+    expect(body.error.code).toBe("INTERNAL_ERROR");
+    expect(body.error.message).toBe("Internal server error");
+  });
+
+  it("超过 maxSseClients 时新的 /events 返回 429", async () => {
+    const { baseUrl, token } = await startTestServer({ maxSseClients: 1 });
+    const first = await fetch(`${baseUrl}/events`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    expect(first.status).toBe(200);
+    const second = await fetch(`${baseUrl}/events`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    expect(second.status).toBe(429);
+    const body = (await second.json()) as { error: { code: string } };
+    expect(body.error.code).toBe("TOO_MANY_SSE_CLIENTS");
+    await first.body?.cancel();
+  });
+
+  it("默认拒绝 SSE 查询参数 Token，Header Token 放行，显式 allowQueryToken 才接受查询参数", async () => {
+    const { baseUrl, token } = await startTestServer();
+    const queryDenied = await fetch(`${baseUrl}/events?token=${encodeURIComponent(token)}`);
+    expect(queryDenied.status).toBe(401);
+
+    const headerOk = await fetch(`${baseUrl}/events`, {
+      headers: { "X-Nexora-Token": token },
+    });
+    expect(headerOk.status).toBe(200);
+    await headerOk.body?.cancel();
+
+    const bearerOk = await fetch(`${baseUrl}/events`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    expect(bearerOk.status).toBe(200);
+    await bearerOk.body?.cancel();
+
+    const enabled = await startTestServer({ allowQueryToken: true });
+    const queryOk = await fetch(`${enabled.baseUrl}/events?token=${encodeURIComponent(enabled.token)}`);
+    expect(queryOk.status).toBe(200);
+    await queryOk.body?.cancel();
+  });
+
+  it("未鉴权 /health 只返回最小存活信息，携带 Token 时返回完整信息", async () => {
+    const { baseUrl, token } = await startTestServer();
+    const anon = await fetch(`${baseUrl}/health`);
+    expect(anon.status).toBe(200);
+    const anonBody = (await anon.json()) as Record<string, unknown>;
+    expect(anonBody).toEqual({ ok: true, status: "ok" });
+    expect(anonBody.version).toBeUndefined();
+    expect(anonBody.capabilities).toBeUndefined();
+    expect(anonBody.sseClients).toBeUndefined();
+    expect(anonBody.uptimeMs).toBeUndefined();
+
+    const authed = await fetch(`${baseUrl}/health`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    expect(authed.status).toBe(200);
+    const authedBody = (await authed.json()) as {
+      ok: boolean;
+      version: string;
+      capabilities: string[];
+      sseClients: number;
+    };
+    expect(authedBody.ok).toBe(true);
+    expect(authedBody.version).toBeTruthy();
+    expect(authedBody.capabilities).toContain("health");
+    expect(typeof authedBody.sseClients).toBe("number");
+  });
+
+  it("LocalAgentClient.subscribeEvents 通过 Header 发送 Token，而不是查询参数", async () => {
+    const { baseUrl, token } = await startTestServer();
+    const seen: string[] = [];
+    const client = new LocalAgentClient({
+      baseUrl,
+      token,
+      fetchFn: async (input, init) => {
+        seen.push(String(input));
+        const headers = new Headers(init?.headers);
+        expect(headers.get("authorization")).toBe(`Bearer ${token}`);
+        return fetch(input, init);
+      },
+    });
+    const sub = client.subscribeEvents(() => undefined);
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    sub.close();
+    await sub.done;
+    expect(seen.some((url) => url.includes("/events"))).toBe(true);
+    expect(seen.every((url) => !url.includes("token="))).toBe(true);
   });
 });

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import * as security from "../src/index.js";
 import {
   GdbMiError,
   GdbMiParser,
@@ -335,5 +336,236 @@ describe("@nexora/live-debug JTAG OpenOCD & GDB/MI 引擎", () => {
 
       await session.stop();
     });
+  });
+});
+
+describe("@nexora/live-debug 安全审计修复", () => {
+  function nestedTuples(depth: number): string {
+    return "^done,v=" + "{a=".repeat(depth) + '"leaf"' + "}".repeat(depth);
+  }
+
+  it("超过 128 层深嵌套 MI 输入抛出结构化错误，GdbMiSession 捕获后继续工作", async () => {
+    const parser = new GdbMiParser();
+    expect(parser.parseLine(nestedTuples(security.MAX_MI_NESTING_DEPTH)).kind).toBe("result");
+
+    const inputs = [
+      nestedTuples(129),
+      "^done,v=" + "[".repeat(20000) + "]".repeat(20000),
+      nestedTuples(5000),
+    ];
+    for (const input of inputs) {
+      let caught: unknown;
+      try {
+        parser.parseLine(input);
+      } catch (err) {
+        caught = err;
+      }
+      expect(caught).toBeInstanceOf(security.GdbMiParseError);
+      expect((caught as security.GdbMiParseError).code).toBe("MAX_DEPTH_EXCEEDED");
+    }
+
+    const custom = new GdbMiParser({ maxDepth: 3 });
+    expect(custom.parseLine(nestedTuples(3)).kind).toBe("result");
+    expect(() => custom.parseLine(nestedTuples(4))).toThrow(security.GdbMiParseError);
+
+    const server = new InMemoryGdbMiServer();
+    const session = new GdbMiSession({ streamFactory: () => server, commandTimeoutMs: 300 });
+    const errors: security.GdbMiParseErrorEvent[] = [];
+    session.onParseError((ev) => errors.push(ev));
+    await session.start({ chip: "esp32s3", elfPath: "/proj/app.elf" });
+
+    expect(() => server.emitRawLine(nestedTuples(1000))).not.toThrow();
+    expect(errors).toHaveLength(1);
+    expect(errors[0].code).toBe("MAX_DEPTH_EXCEEDED");
+    expect(session.getParseErrors()).toHaveLength(1);
+    expect(session.state).toBe("halted");
+
+    // 当前请求的响应无法解析时应立即拒绝该请求，而不是抛出未捕获异常。
+    const originalWrite = server.writeLine.bind(server);
+    server.writeLine = (line: string) => {
+      const token = /^(\d+)/.exec(line)![1];
+      server.emitRawLine(token + nestedTuples(129));
+    };
+    await expect(session.listBreakpoints()).rejects.toBeInstanceOf(GdbMiError);
+    expect(errors).toHaveLength(2);
+    server.writeLine = originalWrite;
+
+    expect(await session.listBreakpoints()).toEqual([]);
+    await session.stop();
+  });
+
+  it("__proto__、constructor、prototype 键不会改变或污染对象原型", () => {
+    const parser = new GdbMiParser();
+    const rec = parser.parseLine(
+      '^done,__proto__={polluted="yes"},constructor={prototype={polluted="yes"}},prototype="p",' +
+      'nested={__proto__={polluted="yes"},__proto__="again"},list=[__proto__={polluted="yes"}]'
+    );
+    expect(rec.kind).toBe("result");
+    if (rec.kind !== "result") return;
+
+    const results = rec.results;
+    expect(Object.getPrototypeOf(results)).toBe(Object.prototype);
+    expect(Object.prototype.hasOwnProperty.call(results, "__proto__")).toBe(true);
+    expect(Object.getOwnPropertyDescriptor(results, "__proto__")?.value).toEqual({ polluted: "yes" });
+    expect((results as Record<string, unknown>).polluted).toBeUndefined();
+
+    const nested = results.nested as security.MiTuple;
+    expect(Object.getPrototypeOf(nested)).toBe(Object.prototype);
+    expect(Object.prototype.hasOwnProperty.call(nested, "__proto__")).toBe(true);
+
+    const list = results.list as security.MiTuple[];
+    expect(Object.getPrototypeOf(list[0])).toBe(Object.prototype);
+    expect(Object.prototype.hasOwnProperty.call(list[0], "__proto__")).toBe(true);
+    expect(({} as { polluted?: unknown }).polluted).toBeUndefined();
+
+    const normal = parser.parseLine('^done,bkpt={number="1",line="42"}');
+    if (normal.kind !== "result") throw new Error("unexpected record");
+    expect(normal.results).toEqual({ bkpt: { number: "1", line: "42" } });
+    expect(normal.results).toMatchObject({ bkpt: { number: "1" } });
+  });
+
+  it("GDB/MI 参数正确转义，含换行或控制字符的参数及非法断点 ID 被拒绝", async () => {
+    const server = new InMemoryGdbMiServer();
+    const session = new GdbMiSession({ streamFactory: () => server, commandTimeoutMs: 300 });
+    const badChars = ["\r", "\n", "\0", "\t", "\x1b", "\x1f", "\x7f"];
+
+    for (const bad of badChars) {
+      const payload = "/proj/app.elf" + bad + "-exec-run";
+      await expect(session.start({ chip: "esp32s3", elfPath: payload })).rejects.toBeInstanceOf(
+        security.GdbCommandValidationError
+      );
+    }
+    expect(server.receivedCommands).toHaveLength(0);
+
+    const elf = 'F:\\嵌入式\\my "app".elf';
+    await session.start({ chip: "esp32s3", elfPath: elf });
+    expect(server.receivedCommands[0]).toBe("1-file-exec-and-symbols \"F:\\\\嵌入式\\\\my \\\"app\\\".elf\"");
+
+    const condition = 'name == "a\\b"';
+    const bp = await session.setBreakpoint("src/my file-1.c", 12, condition);
+    expect(bp.file).toBe("src/my file-1.c");
+    expect(bp.line).toBe(12);
+    expect(bp.condition).toBe(condition);
+    const sent = server.receivedCommands[server.receivedCommands.length - 1];
+    expect(sent).toContain("-c \"name == \\\"a\\\\b\\\"\"");
+    expect(sent).toContain('"src/my file-1.c:12"');
+
+    const fn = await session.setBreakpoint("app_main", 0);
+    expect(fn.file).toBe("main.c");
+
+    const before = server.receivedCommands.length;
+    for (const bad of badChars) {
+      const payload = "main.c" + bad + "-exec-run";
+      await expect(session.setBreakpoint(payload, 1)).rejects.toBeInstanceOf(security.GdbCommandValidationError);
+      await expect(session.setBreakpoint(payload, 0)).rejects.toBeInstanceOf(security.GdbCommandValidationError);
+      await expect(session.setBreakpoint("main.c", 1, "x == 1" + bad)).rejects.toBeInstanceOf(
+        security.GdbCommandValidationError
+      );
+      await expect(
+        session.setBreakpoint("main.c", 1, undefined, { condition: "x == 1" + bad })
+      ).rejects.toBeInstanceOf(security.GdbCommandValidationError);
+      await expect(session.sendMiCommand("-exec-continue" + bad + "-exec-run")).rejects.toBeInstanceOf(
+        security.GdbCommandValidationError
+      );
+    }
+    await expect(session.setBreakpoint("-exec-run", 0)).rejects.toBeInstanceOf(security.GdbCommandValidationError);
+    await expect(session.readMemory(0x1000, "4 -f" as unknown as number)).rejects.toBeInstanceOf(
+      security.GdbCommandValidationError
+    );
+
+    const badIds: unknown[] = [
+      "1\n-exec-run", -1, 0, 1.5, "-1", "0", "1.5", "01", "", "1 2", "1;2", " 1", "1\n",
+    ];
+    for (const id of badIds) {
+      const value = id as string;
+      await expect(session.removeBreakpoint(value)).rejects.toBeInstanceOf(security.GdbCommandValidationError);
+      await expect(session.disableBreakpoint(value)).rejects.toBeInstanceOf(security.GdbCommandValidationError);
+      await expect(session.enableBreakpoint(value)).rejects.toBeInstanceOf(security.GdbCommandValidationError);
+    }
+    expect(server.receivedCommands.length).toBe(before);
+
+    await session.removeBreakpoint(bp.id);
+    await session.stop();
+  });
+
+  it("OpenOCD 拒绝含控制字符、Tcl 注入或不在白名单中的参数，且不启动进程", async () => {
+    const unsafe: security.OpenOcdLaunchConfig[] = [
+      { configFiles: ["board/a.cfg\n-c"] },
+      { configFiles: ["board/a.cfg\0"] },
+      { configFiles: ["-c"] },
+      { searchDirs: ["/opt/scripts\r"] },
+      { searchDirs: ["/opt/[exec id]"] },
+      { adapterSerial: "ABC; exec id" },
+      { adapterSerial: "ABC\n" },
+      { adapterSerial: "[exec /bin/sh]" },
+      { extraCommands: ["exec /bin/sh"] },
+      { extraCommands: ["adapter speed 1000; exec id"] },
+      { extraCommands: ["adapter speed [exec id]"] },
+      { extraCommands: ["source /tmp/evil.cfg"] },
+      { extraCommands: ["bindto 0.0.0.0"] },
+      { extraCommands: ["init\nshutdown"] },
+      { extraArgs: ["-c", "exec id"] },
+      { extraArgs: ["--command=exec id"] },
+      { extraArgs: ["-cexec id"] },
+      { extraArgs: ["--unknown"] },
+      { extraArgs: ["-s"] },
+      { extraArgs: ["-f", "a.cfg\x7f"] },
+      { gdbPort: "3333; exec id" as unknown as number },
+    ];
+
+    let spawned = 0;
+    for (const config of unsafe) {
+      expect(() => buildOpenOcdArgs(config)).toThrow(security.OpenOcdValidationError);
+      const mgr = new OpenOcdProcessManager({
+        config,
+        spawner: () => {
+          spawned += 1;
+          return new MockSpawnedProcess();
+        },
+      });
+      await expect(mgr.start()).rejects.toBeInstanceOf(security.OpenOcdValidationError);
+    }
+    expect(spawned).toBe(0);
+
+    const safe = buildOpenOcdArgs({
+      interfaceKind: "custom",
+      configFiles: ["F:\\嵌入式\\board.cfg"],
+      searchDirs: ["/opt/openocd scripts"],
+      adapterSerial: "AA:BB:CC:DD",
+      extraCommands: ["adapter speed 20000", "transport select jtag", "bindto 127.0.0.1"],
+      extraArgs: ["-d", "-c", "debug_level 2", "--file=target/esp32s3.cfg"],
+    });
+    expect(safe).toEqual(expect.arrayContaining(["F:\\嵌入式\\board.cfg", "adapter serial AA:BB:CC:DD", "-d", "debug_level 2"]));
+  });
+
+  it("资源开始帧与 C 端一致地拒绝零长度、超限及分块不一致", () => {
+    const base: security.AssetBeginPayload = {
+      assetId: "asset_logo_png",
+      assetKind: "image",
+      totalBytes: 100,
+      totalChunks: 2,
+      chunkSize: 50,
+      fullCrc32: 0,
+    };
+    const valid = security.encodeAssetBegin(base);
+    expect(security.decodeAssetBegin(valid)).toEqual(base);
+
+    const bad = [
+      { ...base, totalBytes: 0 },
+      { ...base, totalBytes: security.NEXORA_ASSET_MAX_BYTES + 1, totalChunks: 512, chunkSize: 65535 },
+      { ...base, totalBytes: 0xffffffff },
+      { ...base, totalBytes: 101 },
+      { ...base, totalBytes: 10 },
+    ];
+    const lengthOffset = 2 + new TextEncoder().encode(base.assetId).length + 1;
+    for (const payload of bad) {
+      expect(() => security.encodeAssetBegin(payload)).toThrow();
+      const raw = new Uint8Array(valid);
+      const view = new DataView(raw.buffer);
+      view.setUint32(lengthOffset, payload.totalBytes, true);
+      view.setUint16(lengthOffset + 4, payload.totalChunks, true);
+      view.setUint16(lengthOffset + 6, payload.chunkSize, true);
+      expect(() => security.decodeAssetBegin(raw)).toThrow();
+    }
   });
 });

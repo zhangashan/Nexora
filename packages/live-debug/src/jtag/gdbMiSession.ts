@@ -9,6 +9,7 @@ import type {
   OpenOcdAdapter,
 } from "../jtag.js";
 import {
+  GdbMiParseError,
   GdbMiParser,
   type GdbMiRecord,
   type MiTuple,
@@ -196,12 +197,18 @@ export class InMemoryGdbMiServer implements GdbTransportStream {
 
     if (cmd.startsWith("-break-insert")) {
       const id = String(this.nextBpId++);
-      const temporary = /\s-t\b/.test(cmd);
-      const hardware = /\s-h\b/.test(cmd);
-      const condMatch = /-c\s+"([^"]*)"/.exec(cmd);
-      const condition = condMatch ? condMatch[1] : undefined;
-      const locMatch = /\s([^\s-]+)$/.exec(cmd);
-      const loc = (locMatch ? locMatch[1] : "main.c:1").replace(/^"|"$/g, "");
+      const tokens = tokenizeMiArgs(cmd).slice(1);
+      let temporary = false;
+      let hardware = false;
+      let condition: string | undefined;
+      let loc = "main.c:1";
+      for (let i = 0; i < tokens.length; i++) {
+        const t = tokens[i];
+        if (t === "-t") temporary = true;
+        else if (t === "-h") hardware = true;
+        else if (t === "-c") condition = tokens[++i];
+        else loc = t;
+      }
       const parts = loc.split(":");
       const file = parts.length >= 2 ? parts[0] : "main.c";
       const lineNum = parts.length >= 2 ? Number(parts[1]) : 1;
@@ -217,7 +224,7 @@ export class InMemoryGdbMiServer implements GdbTransportStream {
         addr: `0x4200${(0x1000 + Number(id) * 0x10).toString(16)}`,
       };
       this.breakpoints.set(id, bp);
-      const condPart = condition ? `,cond="${condition}"` : "";
+      const condPart = condition ? "," + "cond=" + quoteGdbMiString(condition.replace(/[\r\n]/g, " ")) : "";
       this.emitRawLine(
         `${token}^done,bkpt={number="${bp.id}",type="${hardware ? "hw breakpoint" : "breakpoint"}",disp="${temporary ? "del" : "keep"}",enabled="y",addr="${bp.addr}",func="${bp.func}",file="${bp.file}",fullname="/workspace/${bp.file}",line="${bp.line}"${condPart}}`
       );
@@ -358,6 +365,84 @@ export class InMemoryGdbMiServer implements GdbTransportStream {
   }
 }
 
+export class GdbCommandValidationError extends Error {
+  readonly code = "INVALID_GDB_ARGUMENT";
+
+  constructor(field: string, reason: string) {
+    super("GDB/MI 参数 " + field + " 无效: " + reason);
+    this.name = "GdbCommandValidationError";
+  }
+}
+
+export interface GdbMiParseErrorEvent {
+  code: "MAX_DEPTH_EXCEEDED" | "PARSE_ERROR";
+  message: string;
+  token?: number;
+  raw: string;
+}
+
+function assertGdbText(value: unknown, field: string): asserts value is string {
+  if (typeof value !== "string") {
+    throw new GdbCommandValidationError(field, "必须是字符串");
+  }
+  for (let i = 0; i < value.length; i++) {
+    const c = value.charCodeAt(i);
+    if (c < 0x20 || c === 0x7f || c === 0x2028 || c === 0x2029) {
+      throw new GdbCommandValidationError(field, "禁止包含换行、NUL 或其他控制字符");
+    }
+  }
+}
+
+/** 将 GDB/MI 参数编码为单个带双引号的 C 字符串。 */
+export function quoteGdbMiString(value: string, field = "参数"): string {
+  assertGdbText(value, field);
+  return '"' + value.replace(/[\\"]/g, (ch) => "\\" + ch) + '"';
+}
+
+export function validateGdbBreakpointId(id: string | number): string {
+  if (typeof id === "number" && Number.isSafeInteger(id) && id > 0) {
+    return String(id);
+  }
+  if (typeof id === "string" && /^[1-9]\d*$/.test(id)) {
+    return id;
+  }
+  throw new GdbCommandValidationError("breakpointId", "断点 ID 必须是正整数");
+}
+
+function assertGdbInteger(value: number, field: string, min = 0, max = Number.MAX_SAFE_INTEGER): void {
+  if (!Number.isSafeInteger(value) || value < min || value > max) {
+    throw new GdbCommandValidationError(field, "数值超出允许范围或不是整数");
+  }
+}
+
+function tokenizeMiArgs(cmd: string): string[] {
+  const tokens: string[] = [];
+  let current = "";
+  let quoted = false;
+  let started = false;
+  for (let i = 0; i < cmd.length; i++) {
+    const ch = cmd[i];
+    if (ch === "\\" && quoted && i + 1 < cmd.length) {
+      current += cmd[++i];
+      started = true;
+    } else if (ch === '"') {
+      quoted = !quoted;
+      started = true;
+    } else if (!quoted && /\s/.test(ch)) {
+      if (started) {
+        tokens.push(current);
+        current = "";
+        started = false;
+      }
+    } else {
+      current += ch;
+      started = true;
+    }
+  }
+  if (started) tokens.push(current);
+  return tokens;
+}
+
 // ============================================================================
 // GdbMiSession（完整实现 JtagDebugSession 契约）
 // ============================================================================
@@ -378,6 +463,7 @@ export interface GdbMiSessionOptions {
   streamFactory?: () => GdbTransportStream;
   openOcd?: OpenOcdProcessManager;
   commandTimeoutMs?: number;
+  maxMiNestingDepth?: number;
 }
 
 interface PendingMiCommand {
@@ -422,7 +508,7 @@ export class GdbMiSession implements JtagDebugSession {
   private readonly streamFactory: () => GdbTransportStream;
   private readonly openOcd?: OpenOcdProcessManager;
   private readonly commandTimeoutMs: number;
-  private readonly parser = new GdbMiParser();
+  private readonly parser: GdbMiParser;
 
   private stream: GdbTransportStream | null = null;
   private _state: JtagExecutionState = "disconnected";
@@ -436,11 +522,14 @@ export class GdbMiSession implements JtagDebugSession {
   private readonly stoppedListeners = new Set<(ev: GdbStoppedEvent) => void>();
   private readonly consoleListeners = new Set<(text: string) => void>();
   private readonly stateListeners = new Set<(state: JtagExecutionState, reason?: string) => void>();
+  private readonly parseErrorListeners = new Set<(ev: GdbMiParseErrorEvent) => void>();
+  private readonly parseErrors: GdbMiParseErrorEvent[] = [];
 
   constructor(options?: GdbMiSessionOptions) {
     this.streamFactory = options?.streamFactory ?? (() => new ChildProcessGdbStream());
     this.openOcd = options?.openOcd;
     this.commandTimeoutMs = options?.commandTimeoutMs ?? 3000;
+    this.parser = new GdbMiParser({ maxDepth: options?.maxMiNestingDepth });
   }
 
   get state(): JtagExecutionState {
@@ -457,14 +546,36 @@ export class GdbMiSession implements JtagDebugSession {
     return () => this.consoleListeners.delete(listener);
   }
 
+  onParseError(listener: (ev: GdbMiParseErrorEvent) => void): () => void {
+    this.parseErrorListeners.add(listener);
+    return () => this.parseErrorListeners.delete(listener);
+  }
+
+  getParseErrors(): GdbMiParseErrorEvent[] {
+    return this.parseErrors.map((ev) => ({ ...ev }));
+  }
+
   onStateChanged(listener: (state: JtagExecutionState, reason?: string) => void): () => void {
     this.stateListeners.add(listener);
     return () => this.stateListeners.delete(listener);
   }
 
   async start(config: JtagSessionConfig): Promise<void> {
-    this.lastConfig = { ...config };
     const gdbPort = config.gdbPort ?? this.openOcd?.getGdbPort() ?? 3333;
+    const elfArg = config.elfPath ? quoteGdbMiString(config.elfPath, "elfPath") : "";
+    if (!config.elfPath && typeof config.elfPath === "string") {
+      assertGdbText(config.elfPath, "elfPath");
+    } else if (typeof config.elfPath !== "string") {
+      throw new GdbCommandValidationError("elfPath", "必须是字符串");
+    }
+    assertGdbInteger(gdbPort, "gdbPort", 1, 65535);
+    if (config.openOcdConfigFile !== undefined) {
+      assertGdbText(config.openOcdConfigFile, "openOcdConfigFile");
+    }
+    if (config.adapterSerial !== undefined) {
+      assertGdbText(config.adapterSerial, "adapterSerial");
+    }
+    this.lastConfig = { ...config };
 
     if (this.openOcd) {
       if (this.openOcd.getStatus() !== "running") {
@@ -486,7 +597,7 @@ export class GdbMiSession implements JtagDebugSession {
     this.registerNamesCache = null;
 
     if (config.elfPath) {
-      await this.sendMiCommand(`-file-exec-and-symbols "${config.elfPath}"`);
+      await this.sendMiCommand("-file-exec-and-symbols " + elfArg);
     }
     await this.sendMiCommand(`-target-select extended-remote localhost:${gdbPort}`);
     this.setState("halted");
@@ -527,14 +638,22 @@ export class GdbMiSession implements JtagDebugSession {
     condition?: string,
     options?: JtagBreakpointOptions
   ): Promise<JtagBreakpoint> {
+    assertGdbText(file, "file");
+    if (file.trim().length === 0 || file.trimStart().startsWith("-")) {
+      throw new GdbCommandValidationError("file", "文件路径或函数名不能为空，且不能以 '-' 开头");
+    }
+    // line 为 0 表示按函数名或表达式设置断点。
+    assertGdbInteger(line, "line", 0);
     const flags: string[] = [];
     if (options?.temporary) flags.push("-t");
     if (options?.hardware) flags.push("-h");
+    if (condition !== undefined) assertGdbText(condition, "condition");
+    if (options?.condition !== undefined) assertGdbText(options.condition, "condition");
     const cond = condition ?? options?.condition;
-    if (cond) flags.push(`-c "${cond.replace(/"/g, '\\"')}"`);
+    if (cond) flags.push("-c " + quoteGdbMiString(cond, "condition"));
 
-    const location = line > 0 ? `${file}:${line}` : file;
-    const cmd = `-break-insert ${flags.length > 0 ? `${flags.join(" ")} ` : ""}${location}`;
+    const location = line > 0 ? file + ":" + line : file;
+    const cmd = "-break-insert " + (flags.length > 0 ? flags.join(" ") + " " : "") + quoteGdbMiString(location, "location");
     const resp = await this.sendMiCommand(cmd);
     const bkpt = asTuple(resp.results.bkpt);
     if (!bkpt) {
@@ -544,7 +663,15 @@ export class GdbMiSession implements JtagDebugSession {
   }
 
   async removeBreakpoint(id: string): Promise<void> {
-    await this.sendMiCommand(`-break-delete ${id}`);
+    await this.sendMiCommand("-break-delete " + validateGdbBreakpointId(id));
+  }
+
+  async disableBreakpoint(id: string): Promise<void> {
+    await this.sendMiCommand("-break-disable " + validateGdbBreakpointId(id));
+  }
+
+  async enableBreakpoint(id: string): Promise<void> {
+    await this.sendMiCommand("-break-enable " + validateGdbBreakpointId(id));
   }
 
   async listBreakpoints(): Promise<JtagBreakpoint[]> {
@@ -585,6 +712,8 @@ export class GdbMiSession implements JtagDebugSession {
   }
 
   async getStackFrames(lowFrame?: number, highFrame?: number): Promise<GdbStackFrame[]> {
+    if (lowFrame !== undefined) assertGdbInteger(lowFrame, "lowFrame", 0);
+    if (highFrame !== undefined) assertGdbInteger(highFrame, "highFrame", 0);
     const suffix =
       lowFrame !== undefined && highFrame !== undefined
         ? ` ${lowFrame} ${highFrame}`
@@ -628,6 +757,8 @@ export class GdbMiSession implements JtagDebugSession {
   }
 
   async readMemory(address: number, length: number): Promise<JtagMemoryReadResult> {
+    assertGdbInteger(address, "address", 0, 0xffffffff);
+    assertGdbInteger(length, "length", 0);
     const addrHex = `0x${(address >>> 0).toString(16)}`;
     const resp = await this.sendMiCommand(`-data-read-memory-bytes ${addrHex} ${length}`);
     const memList = resp.results.memory;
@@ -645,6 +776,11 @@ export class GdbMiSession implements JtagDebugSession {
   }
 
   sendMiCommand(command: string): Promise<Extract<GdbMiRecord, { kind: "result" }>> {
+    try {
+      assertGdbText(command, "command");
+    } catch (err) {
+      return Promise.reject(err);
+    }
     if (!this.stream) {
       return Promise.reject(new Error("JTAG GDB/MI 会话未启动"));
     }
@@ -709,7 +845,38 @@ export class GdbMiSession implements JtagDebugSession {
   }
 
   private handleLine(rawLine: string): void {
-    const rec = this.parser.parseLine(rawLine);
+    let rec: GdbMiRecord;
+    try {
+      rec = this.parser.parseLine(rawLine);
+    } catch (err) {
+      const tokenMatch = typeof rawLine === "string" ? /^(\d+)\^/.exec(rawLine) : null;
+      const token = tokenMatch ? Number(tokenMatch[1]) : undefined;
+      const ev: GdbMiParseErrorEvent = {
+        code: err instanceof GdbMiParseError ? err.code : "PARSE_ERROR",
+        message: err instanceof Error ? err.message : String(err),
+        raw: typeof rawLine === "string" ? rawLine.slice(0, 512) : "",
+      };
+      if (token !== undefined) ev.token = token;
+      this.parseErrors.push(ev);
+      if (this.parseErrors.length > 100) this.parseErrors.shift();
+
+      if (token !== undefined) {
+        const pending = this.pending.get(token);
+        if (pending) {
+          clearTimeout(pending.timer);
+          this.pending.delete(token);
+          pending.reject(new GdbMiError(ev.message, token, pending.command));
+        }
+      }
+      for (const listener of this.parseErrorListeners) {
+        try {
+          listener({ ...ev });
+        } catch {
+          // 监听器异常不能影响后续输入处理。
+        }
+      }
+      return;
+    }
 
     if (rec.kind === "result" && rec.token !== undefined) {
       const pending = this.pending.get(rec.token);

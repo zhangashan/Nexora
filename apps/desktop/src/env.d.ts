@@ -1,9 +1,17 @@
 /// <reference types="vite/client" />
 import type { NexoraElectronApi } from "@nexora/core-model";
 
+type DesktopSecretsApi = {
+  isAvailable: () => Promise<boolean>;
+  set: (key: string, value: string) => Promise<void>;
+  get: (key: string) => Promise<string | null>;
+  delete: (key: string) => Promise<void>;
+};
+
 type NexoraDesktopBridge = NexoraElectronApi & {
   isElectron?: boolean;
   invokeRaw?: (channel: string, payload?: unknown) => Promise<unknown>;
+  secrets?: DesktopSecretsApi;
 };
 
 declare global {

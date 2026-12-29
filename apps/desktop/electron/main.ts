@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, safeStorage } from "electron";
+import { app, BrowserWindow, ipcMain, safeStorage, session, shell } from "electron";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -38,6 +38,12 @@ import {
   InMemoryProfileStorage,
   InMemorySecretStore,
 } from "@nexora/ai-assistant";
+import {
+  assertSafeIpcPath,
+  buildDesktopCspHeader,
+  isAllowedNavigationUrl,
+  type DesktopRuntimeMode,
+} from "./security.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -68,6 +74,35 @@ async function writeAiStore(store: SecureAiStoreFile): Promise<void> {
   const filePath = getAiStorePath();
   await mkdir(path.dirname(filePath), { recursive: true });
   await writeFile(filePath, JSON.stringify(store, null, 2) + "\n", "utf8");
+}
+
+/** Generic encrypted secrets bag (Local Agent token, etc.) — never written by renderer. */
+interface SecureSecretsFile {
+  encrypted: Record<string, string>;
+}
+
+function getSecretsStorePath(): string {
+  return path.join(app.getPath("userData"), "nexora-secrets.json");
+}
+
+async function readSecretsStore(): Promise<SecureSecretsFile> {
+  try {
+    const raw = await readFile(getSecretsStorePath(), "utf8");
+    const parsed = JSON.parse(raw) as Partial<SecureSecretsFile>;
+    return { encrypted: parsed.encrypted ?? {} };
+  } catch {
+    return { encrypted: {} };
+  }
+}
+
+async function writeSecretsStore(store: SecureSecretsFile): Promise<void> {
+  const filePath = getSecretsStorePath();
+  await mkdir(path.dirname(filePath), { recursive: true });
+  await writeFile(filePath, JSON.stringify(store, null, 2) + "\n", "utf8");
+}
+
+function getDesktopRuntimeMode(): DesktopRuntimeMode {
+  return process.env.VITE_DEV_SERVER_URL ? "development" : "production";
 }
 
 function createDeviceStack(mode: "auto" | "simulated" = "auto") {
@@ -105,20 +140,23 @@ function registerIpcHandlers(): void {
 
   // ---- 项目读写 ----
   ipcMain.handle("project:open", async (_ev, payload: { dirPath: string }) => {
-    const res = await loadProjectFromDir(payload.dirPath);
+    const dirPath = assertSafeIpcPath(payload?.dirPath);
+    const res = await loadProjectFromDir(dirPath);
     return { project: res.project, migrated: res.migrated };
   });
 
   ipcMain.handle("project:save", async (_ev, payload: { dirPath: string; project: NexoraProject }) => {
-    await saveProjectToDir(payload.project, payload.dirPath);
+    const dirPath = assertSafeIpcPath(payload?.dirPath);
+    await saveProjectToDir(payload.project, dirPath);
     return { ok: true as const };
   });
 
   ipcMain.handle(
     "project:createFromTemplate",
     async (_ev, payload: { templateId: string; targetDir: string; projectName: string }) => {
+      const targetDir = assertSafeIpcPath(payload?.targetDir);
       const project = createEsp32S3MotorDemoProject({ projectName: payload.projectName });
-      await saveProjectToDir(project, payload.targetDir);
+      await saveProjectToDir(project, targetDir);
       return { project };
     }
   );
@@ -132,7 +170,8 @@ function registerIpcHandlers(): void {
   ipcMain.handle("toolchain:detect", async () => toolchain.detectEnvironment());
 
   ipcMain.handle("toolchain:build", async (ev, payload: { projectDir: string }) => {
-    return toolchain.buildFirmware(payload.projectDir, (log) => {
+    const projectDir = assertSafeIpcPath(payload?.projectDir);
+    return toolchain.buildFirmware(projectDir, (log) => {
       ev.sender.send("toolchain:build-log", log);
     });
   });
@@ -150,7 +189,8 @@ function registerIpcHandlers(): void {
   ipcMain.handle(
     "codegen:generate",
     async (_ev, payload: { project: NexoraProject; projectDir: string }) => {
-      return codegen.generateProject(payload.project, payload.projectDir);
+      const projectDir = assertSafeIpcPath(payload?.projectDir);
+      return codegen.generateProject(payload.project, projectDir);
     }
   );
 
@@ -182,7 +222,8 @@ function registerIpcHandlers(): void {
   );
 
   ipcMain.handle("debug:connect", async (_ev, payload: { port: string; projectDir: string }) => {
-    const loaded = await loadProjectFromDir(payload.projectDir);
+    const projectDir = assertSafeIpcPath(payload?.projectDir);
+    const loaded = await loadProjectFromDir(projectDir);
     return liveDebug.connect(payload.port, loaded.project);
   });
 
@@ -328,6 +369,88 @@ function registerIpcHandlers(): void {
       return { streamId };
     }
   );
+
+  // ---- Generic safeStorage secrets (Local Agent token, etc.) ----
+  ipcMain.handle("secrets:isAvailable", async () => ({
+    available: safeStorage.isEncryptionAvailable(),
+  }));
+
+  ipcMain.handle("secrets:set", async (_ev, payload: { key: string; value: string }) => {
+    if (typeof payload?.key !== "string" || !payload.key.trim()) {
+      throw new Error("secrets:set 需要非空 key");
+    }
+    if (typeof payload?.value !== "string") {
+      throw new Error("secrets:set 需要字符串 value");
+    }
+    if (!safeStorage.isEncryptionAvailable()) {
+      throw new Error("当前操作系统 safeStorage 不可用，拒绝明文保存密钥");
+    }
+    const store = await readSecretsStore();
+    store.encrypted[payload.key] = safeStorage.encryptString(payload.value).toString("base64");
+    await writeSecretsStore(store);
+    return { ok: true as const };
+  });
+
+  ipcMain.handle("secrets:get", async (_ev, payload: { key: string }) => {
+    if (typeof payload?.key !== "string" || !payload.key.trim()) {
+      throw new Error("secrets:get 需要非空 key");
+    }
+    const store = await readSecretsStore();
+    const encrypted = store.encrypted[payload.key];
+    if (!encrypted) return { value: null as string | null };
+    if (!safeStorage.isEncryptionAvailable()) {
+      throw new Error("当前操作系统 safeStorage 不可用，无法解密密钥");
+    }
+    try {
+      const value = safeStorage.decryptString(Buffer.from(encrypted, "base64"));
+      return { value };
+    } catch {
+      return { value: null as string | null };
+    }
+  });
+
+  ipcMain.handle("secrets:delete", async (_ev, payload: { key: string }) => {
+    if (typeof payload?.key !== "string" || !payload.key.trim()) {
+      throw new Error("secrets:delete 需要非空 key");
+    }
+    const store = await readSecretsStore();
+    delete store.encrypted[payload.key];
+    await writeSecretsStore(store);
+    return { ok: true as const };
+  });
+}
+
+function installDesktopCsp(): void {
+  const mode = getDesktopRuntimeMode();
+  const devServerUrl = process.env.VITE_DEV_SERVER_URL;
+  const csp = buildDesktopCspHeader({
+    mode,
+    devServerOrigin: devServerUrl,
+  });
+  session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
+    const headers = { ...details.responseHeaders };
+    headers["Content-Security-Policy"] = [csp];
+    callback({ responseHeaders: headers });
+  });
+}
+
+function attachNavigationGuards(win: BrowserWindow): void {
+  const mode = getDesktopRuntimeMode();
+  const allowedOrigin = process.env.VITE_DEV_SERVER_URL;
+
+  win.webContents.on("will-navigate", (event, url) => {
+    if (!isAllowedNavigationUrl(url, { mode, allowedOrigin })) {
+      event.preventDefault();
+    }
+  });
+
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    // Deny all popups from the renderer. Optional: open verified https externally.
+    if (/^https:\/\//i.test(url)) {
+      void shell.openExternal(url);
+    }
+    return { action: "deny" };
+  });
 }
 
 function createMainWindow(): BrowserWindow {
@@ -341,8 +464,11 @@ function createMainWindow(): BrowserWindow {
       preload: path.join(__dirname, "preload.js"),
       contextIsolation: true,
       nodeIntegration: false,
+      sandbox: true,
     },
   });
+
+  attachNavigationGuards(win);
 
   const devServerUrl = process.env.VITE_DEV_SERVER_URL;
   if (devServerUrl) {
@@ -354,6 +480,7 @@ function createMainWindow(): BrowserWindow {
 }
 
 app.whenReady().then(() => {
+  installDesktopCsp();
   registerIpcHandlers();
   createMainWindow();
 

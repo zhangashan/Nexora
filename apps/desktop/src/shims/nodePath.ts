@@ -71,4 +71,8 @@ export function extname(p: string): string {
   return i > 0 ? base.slice(i) : "";
 }
 
-export default { join, normalize, resolve, relative, dirname, basename, extname };
+export function isAbsolute(p: string): boolean {
+  return p.startsWith("/") || /^[A-Za-z]:[\\/]/.test(p);
+}
+
+export default { join, normalize, resolve, relative, dirname, basename, extname , isAbsolute};

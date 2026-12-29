@@ -87,7 +87,9 @@ export type PluginPackageErrorCode =
   | "NOT_FOUND"
   | "DEPENDENCY_IN_USE"
   | "REMOTE_FETCH_FAILED"
+  | "REMOTE_URL_NOT_ALLOWED"
   | "CHECKSUM_MISMATCH"
+  | "CHECKSUM_MISSING"
   | "IO_ERROR";
 
 export interface PluginValidationIssue {
@@ -138,6 +140,17 @@ export interface PluginPackageManagerOptions {
     requested: PluginPermission[]
   ) => boolean | Promise<boolean>;
   fetchFn?: typeof fetch;
+  /**
+   * 仅用于开发/测试：允许远程安装在缺少 sha256 时继续。
+   * 默认 false，缺失或不匹配的 SHA-256 都会拒绝安装。
+   * 即使为 true，已提供但不匹配的 sha256 仍然拒绝。
+   */
+  allowUnverifiedSha256?: boolean;
+}
+
+export interface RemotePluginInstallOptions {
+  /** 仅开发/测试显式开启。默认 false。 */
+  allowUnverifiedSha256?: boolean;
 }
 
 // ============================================================================
@@ -290,6 +303,48 @@ async function fileExists(filePath: string): Promise<boolean> {
   }
 }
 
+function isLoopbackHostname(hostname: string): boolean {
+  const host = hostname.trim().toLowerCase().replace(/^\[|\]$/g, "");
+  return host === "127.0.0.1" || host === "localhost" || host === "::1";
+}
+
+/**
+ * 远程插件索引与清单 URL 仅允许 https://。
+ * 本地开发/测试例外：http://127.0.0.1、http://localhost、http://[::1]。
+ */
+export function assertAllowedRemotePluginUrl(rawUrl: string, label: string): URL {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new PluginPackageError(
+      "REMOTE_URL_NOT_ALLOWED",
+      `${label} 不是合法 URL`
+    );
+  }
+  if (parsed.protocol === "https:") {
+    return parsed;
+  }
+  if (parsed.protocol === "http:" && isLoopbackHostname(parsed.hostname)) {
+    return parsed;
+  }
+  throw new PluginPackageError(
+    "REMOTE_URL_NOT_ALLOWED",
+    `${label} 仅允许 https://（本地回环 http://127.0.0.1、http://localhost、http://[::1] 除外），已拒绝协议 ${parsed.protocol}`
+  );
+}
+
+function sha256Hex(data: string | Uint8Array): string {
+  return createHash("sha256").update(data).digest("hex");
+}
+
+function normalizeSha256(value: string | undefined): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim().toLowerCase();
+  if (!/^[a-f0-9]{64}$/.test(trimmed)) return null;
+  return trimmed;
+}
+
 export class PluginPackageManager {
   private readonly storageDir: string;
   private readonly registry: PluginRegistry;
@@ -299,6 +354,7 @@ export class PluginPackageManager {
   private readonly allowedPermissions?: Set<PluginPermission>;
   private readonly approvePermissions?: PluginPackageManagerOptions["approvePermissions"];
   private readonly fetchFn: typeof fetch;
+  private readonly allowUnverifiedSha256: boolean;
   private readonly installed = new Map<string, InstalledPluginRecord>();
 
   constructor(options: PluginPackageManagerOptions) {
@@ -312,6 +368,7 @@ export class PluginPackageManager {
       : undefined;
     this.approvePermissions = options.approvePermissions;
     this.fetchFn = options.fetchFn ?? globalThis.fetch;
+    this.allowUnverifiedSha256 = options.allowUnverifiedSha256 === true;
   }
 
   getInstalledFilePath(): string {
@@ -694,12 +751,18 @@ export class PluginPackageManager {
   async installFromRemoteRegistry(
     indexUrl: string,
     pluginId: string,
-    version?: string
+    version?: string,
+    options?: RemotePluginInstallOptions
   ): Promise<InstalledPluginRecord> {
+    assertAllowedRemotePluginUrl(indexUrl, "远程插件索引 URL");
+    const allowUnverified =
+      options?.allowUnverifiedSha256 === true || this.allowUnverifiedSha256;
+
     let indexRes: Response;
     try {
-      indexRes = await this.fetchFn(indexUrl);
+      indexRes = await this.fetchRemote(indexUrl, "远程插件索引 URL");
     } catch (err) {
+      if (err instanceof PluginPackageError) throw err;
       throw new PluginPackageError(
         "REMOTE_FETCH_FAILED",
         `请求远程插件索引失败: ${err instanceof Error ? err.message : String(err)}`
@@ -745,13 +808,23 @@ export class PluginPackageManager {
 
     if (versionEntry.manifest) {
       manifest = versionEntry.manifest;
+      this.verifySha256(
+        pluginId,
+        targetVersion,
+        versionEntry.sha256,
+        sha256Hex(JSON.stringify(manifest)),
+        allowUnverified,
+        "内嵌清单"
+      );
     } else if (versionEntry.manifestUrl) {
       const resolvedUrl = new URL(versionEntry.manifestUrl, indexUrl).toString();
+      assertAllowedRemotePluginUrl(resolvedUrl, "远程插件清单 URL");
       sourceLocation = resolvedUrl;
       let manifestRes: Response;
       try {
-        manifestRes = await this.fetchFn(resolvedUrl);
+        manifestRes = await this.fetchRemote(resolvedUrl, "远程插件清单 URL");
       } catch (err) {
+        if (err instanceof PluginPackageError) throw err;
         throw new PluginPackageError(
           "REMOTE_FETCH_FAILED",
           `下载远程插件清单失败: ${err instanceof Error ? err.message : String(err)}`
@@ -763,16 +836,16 @@ export class PluginPackageManager {
           `远程插件清单返回 HTTP ${manifestRes.status}`
         );
       }
-      const rawText = await manifestRes.text();
-      if (versionEntry.sha256) {
-        const digest = createHash("sha256").update(rawText, "utf8").digest("hex");
-        if (digest.toLowerCase() !== versionEntry.sha256.toLowerCase()) {
-          throw new PluginPackageError(
-            "CHECKSUM_MISMATCH",
-            `插件 "${pluginId}@${targetVersion}" SHA-256 校验失败: 期望 ${versionEntry.sha256}，实际 ${digest}`
-          );
-        }
-      }
+      const rawBytes = new Uint8Array(await manifestRes.arrayBuffer());
+      const rawText = new TextDecoder("utf-8").decode(rawBytes);
+      this.verifySha256(
+        pluginId,
+        targetVersion,
+        versionEntry.sha256,
+        sha256Hex(rawBytes),
+        allowUnverified,
+        "清单文件"
+      );
       try {
         manifest = JSON.parse(rawText) as PluginPackageManifest;
       } catch (err) {
@@ -792,6 +865,62 @@ export class PluginPackageManager {
       type: "remote-registry",
       location: sourceLocation,
     });
+  }
+
+  private verifySha256(
+    pluginId: string,
+    targetVersion: string,
+    expectedRaw: string | undefined,
+    actualDigest: string,
+    allowUnverified: boolean,
+    label: string
+  ): void {
+    const expected = normalizeSha256(expectedRaw);
+    if (!expected) {
+      if (typeof expectedRaw === "string" && expectedRaw.trim().length > 0) {
+        throw new PluginPackageError(
+          "CHECKSUM_MISMATCH",
+          `插件 "${pluginId}@${targetVersion}" 的 ${label} SHA-256 格式无效`
+        );
+      }
+      if (!allowUnverified) {
+        throw new PluginPackageError(
+          "CHECKSUM_MISSING",
+          `插件 "${pluginId}@${targetVersion}" 的 ${label} 缺少 SHA-256，已拒绝远程安装`
+        );
+      }
+      return;
+    }
+    if (actualDigest.toLowerCase() !== expected) {
+      throw new PluginPackageError(
+        "CHECKSUM_MISMATCH",
+        `插件 "${pluginId}@${targetVersion}" SHA-256 校验失败: 期望 ${expected}，实际 ${actualDigest}`
+      );
+    }
+  }
+
+  /**
+   * 拉取远程资源，并在跟随重定向前重新校验目标 URL，避免跳转到非 HTTPS / 非回环地址。
+   */
+  private async fetchRemote(initialUrl: string, label: string): Promise<Response> {
+    let current = initialUrl;
+    for (let hop = 0; hop < 5; hop++) {
+      assertAllowedRemotePluginUrl(current, label);
+      const res = await this.fetchFn(current, { redirect: "manual" });
+      if (res.status >= 300 && res.status < 400) {
+        const location = res.headers.get("location");
+        if (!location) {
+          throw new PluginPackageError(
+            "REMOTE_FETCH_FAILED",
+            `${label} 返回重定向但缺少 Location`
+          );
+        }
+        current = new URL(location, current).toString();
+        continue;
+      }
+      return res;
+    }
+    throw new PluginPackageError("REMOTE_FETCH_FAILED", `${label} 重定向次数过多`);
   }
 
   /**

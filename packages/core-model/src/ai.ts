@@ -26,6 +26,11 @@ export interface AiProviderProfileBase {
   name: string;
   protocol: AiProviderProtocol;
   baseUrl: string;
+  /**
+   * 是否显式允许向非回环地址使用明文 http:// 传输（默认 false）。
+   * 仅应在用户信任的内网环境中启用；启用后 API Key 可能以明文传输。
+   */
+  allowInsecureHttp?: boolean;
   model: string;
   isDefault: boolean;
   /**
@@ -86,6 +91,7 @@ export function createAiProviderProfile(input: {
   name: string;
   protocol: AiProviderProtocol;
   baseUrl?: string;
+  allowInsecureHttp?: boolean;
   model: string;
   isDefault?: boolean;
   secretRef?: string;
@@ -111,6 +117,7 @@ export function createAiProviderProfile(input: {
       isDefault: input.isDefault ?? false,
       secretRef: input.secretRef ?? `nexora.ai.key.${id}`,
       anthropicVersion: input.anthropicVersion ?? "2023-06-01",
+      ...(input.allowInsecureHttp !== undefined ? { allowInsecureHttp: input.allowInsecureHttp } : {}),
       customHeaders: input.customHeaders,
       inference,
       createdAt: now,
@@ -126,6 +133,7 @@ export function createAiProviderProfile(input: {
       baseUrl: input.baseUrl ?? DEFAULT_OLLAMA_BASE_URL,
       model: input.model,
       isDefault: input.isDefault ?? false,
+      ...(input.allowInsecureHttp !== undefined ? { allowInsecureHttp: input.allowInsecureHttp } : {}),
       customHeaders: input.customHeaders,
       inference,
       createdAt: now,
@@ -142,6 +150,7 @@ export function createAiProviderProfile(input: {
     isDefault: input.isDefault ?? false,
     secretRef: input.secretRef ?? `nexora.ai.key.${id}`,
     organization: input.organization,
+    ...(input.allowInsecureHttp !== undefined ? { allowInsecureHttp: input.allowInsecureHttp } : {}),
     customHeaders: input.customHeaders,
     inference,
     createdAt: now,
@@ -152,6 +161,42 @@ export function createAiProviderProfile(input: {
 export interface AiProfileValidationError {
   field: string;
   message: string;
+}
+
+const AI_LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
+
+/**
+ * 校验 AI 服务地址。远程地址默认必须使用 https://，仅回环地址或显式允许时可使用 http://。
+ * 返回 null 表示校验通过。
+ */
+export function getAiBaseUrlValidationError(
+  baseUrl: unknown,
+  allowInsecureHttp?: unknown
+): string | null {
+  const invalid = "baseUrl 必须为合法的 http:// 或 https:// 地址";
+  if (typeof baseUrl !== "string") return invalid;
+  const value = baseUrl.trim();
+  if (!/^https?:\/\/[^/\\]/i.test(value)) return invalid;
+  // 避免反斜杠、空白和控制字符导致不同 URL 解析器对主机名产生歧义
+  if (/[\\\s\u0000-\u001f\u007f]/.test(value)) return invalid;
+
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return invalid;
+  }
+  if ((url.protocol !== "http:" && url.protocol !== "https:") || !url.hostname) {
+    return invalid;
+  }
+  if (
+    url.protocol === "http:" &&
+    !AI_LOOPBACK_HOSTS.has(url.hostname.toLowerCase()) &&
+    allowInsecureHttp !== true
+  ) {
+    return "baseUrl 指向远程地址时必须使用 https://；如确需在受信任的内网使用明文 http://，请显式设置 allowInsecureHttp: true";
+  }
+  return null;
 }
 
 /**
@@ -186,8 +231,12 @@ export function validateAiProviderProfile(
   ) {
     errors.push({ field: "protocol", message: "不支持的 AI 提供商协议类型" });
   }
-  if (typeof obj.baseUrl !== "string" || !/^https?:\/\/.+/i.test(obj.baseUrl.trim())) {
-    errors.push({ field: "baseUrl", message: "baseUrl 必须为合法的 http:// 或 https:// 地址" });
+  const baseUrlError = getAiBaseUrlValidationError(obj.baseUrl, obj.allowInsecureHttp);
+  if (baseUrlError) {
+    errors.push({ field: "baseUrl", message: baseUrlError });
+  }
+  if (obj.allowInsecureHttp !== undefined && typeof obj.allowInsecureHttp !== "boolean") {
+    errors.push({ field: "allowInsecureHttp", message: "allowInsecureHttp 必须为布尔值" });
   }
   if (typeof obj.model !== "string" || obj.model.trim().length === 0) {
     errors.push({ field: "model", message: "model 名称不能为空" });
@@ -228,5 +277,8 @@ export function sanitizeAiProfileForStorage<T extends AiProviderProfile>(profile
   delete clone.apiKey;
   delete clone.rawApiKey;
   delete clone.secret;
+  if ("allowInsecureHttp" in clone && clone.allowInsecureHttp !== undefined) {
+    clone.allowInsecureHttp = clone.allowInsecureHttp === true;
+  }
   return clone;
 }

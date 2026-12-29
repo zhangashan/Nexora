@@ -3,6 +3,15 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!--
+      SEC-06: Strict CSP meta. frame-ancestors is omitted here (HTTP-header only);
+      the Electron main process also sets Content-Security-Policy via onHeadersReceived.
+      Production meta is strict; Vite HMR in development is covered by the header CSP.
+    -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' http://127.0.0.1:* http://localhost:*; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'"
+    />
     <title>Nexora — 一体化嵌入式可视化开发平台</title>
   </head>
   <body>

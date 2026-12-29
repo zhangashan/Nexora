@@ -53,10 +53,32 @@ nexora_error_code_t nexora_asset_cache_begin(
     if (total_chunks > NEXORA_ASSET_MAX_CHUNKS) {
         return NEXORA_ERR_OUT_OF_MEMORY;
     }
+    if (total_bytes == 0U) {
+        return NEXORA_ERR_BAD_PAYLOAD;
+    }
+    if (total_bytes > NEXORA_ASSET_MAX_BYTES) {
+        return NEXORA_ERR_OUT_OF_MEMORY;
+    }
+
+    /* uint16_t * uint16_t 不会超过 32 位；仍使用 64 位避免整数提升差异。 */
+    uint64_t capacity64 = (uint64_t)total_chunks * (uint64_t)chunk_size;
+    if (capacity64 > UINT32_MAX) {
+        return NEXORA_ERR_OUT_OF_MEMORY;
+    }
+#if SIZE_MAX < UINT32_MAX
+    if ((uint64_t)total_bytes > (uint64_t)SIZE_MAX) {
+        return NEXORA_ERR_OUT_OF_MEMORY;
+    }
+#endif
+    if ((uint64_t)total_bytes > capacity64 ||
+        (uint64_t)total_bytes <= capacity64 - (uint64_t)chunk_size) {
+        /* 最后一个分块之前的分块必须包含实际数据。 */
+        return NEXORA_ERR_BAD_PAYLOAD;
+    }
 
     clear_staging(cache);
 
-    size_t alloc_size = total_bytes > 0u ? (size_t)total_bytes : 1u;
+    size_t alloc_size = (size_t)total_bytes;
     uint8_t *buf = (uint8_t *)malloc(alloc_size);
     if (!buf) {
         return NEXORA_ERR_OUT_OF_MEMORY;
@@ -83,13 +105,17 @@ nexora_error_code_t nexora_asset_cache_write_chunk(
     const uint8_t *data,
     size_t data_len
 ) {
+    if (data == NULL && data_len > 0U) {
+        return NEXORA_ERR_BAD_PAYLOAD;
+    }
     if (!cache || !asset_id || !cache->staging.in_progress) {
         return NEXORA_ERR_ASSET_SEQ_ERROR;
     }
     if (strcmp(cache->staging.asset_id, asset_id) != 0) {
         return NEXORA_ERR_ASSET_SEQ_ERROR;
     }
-    if (chunk_index >= cache->staging.total_chunks) {
+    if (chunk_index >= cache->staging.total_chunks ||
+        chunk_index >= NEXORA_ASSET_MAX_CHUNKS) {
         return NEXORA_ERR_ASSET_SEQ_ERROR;
     }
 
@@ -98,8 +124,14 @@ nexora_error_code_t nexora_asset_cache_write_chunk(
         return NEXORA_ERR_ASSET_CRC_MISMATCH;
     }
 
-    uint32_t offset = (uint32_t)chunk_index * (uint32_t)cache->staging.chunk_size;
-    if (offset > cache->staging.total_bytes || data_len > (size_t)(cache->staging.total_bytes - offset)) {
+    uint64_t offset64 = (uint64_t)chunk_index * (uint64_t)cache->staging.chunk_size;
+    if (offset64 > (uint64_t)cache->staging.total_bytes ||
+        cache->staging.staging_buf == NULL ||
+        cache->staging.total_bytes > NEXORA_ASSET_MAX_BYTES) {
+        return NEXORA_ERR_BAD_PAYLOAD;
+    }
+    uint32_t offset = (uint32_t)offset64;
+    if (data_len > (size_t)(cache->staging.total_bytes - offset)) {
         return NEXORA_ERR_BAD_PAYLOAD;
     }
 

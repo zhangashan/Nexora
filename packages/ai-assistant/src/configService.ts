@@ -215,6 +215,7 @@ export class DefaultAiProviderConfigService implements AiProviderConfigService {
       name: copyName,
       protocol: source.protocol,
       baseUrl: source.baseUrl,
+      allowInsecureHttp: source.allowInsecureHttp,
       model: source.model,
       isDefault: false,
       organization: source.protocol === "openai_compatible" ? source.organization : undefined,

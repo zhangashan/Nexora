@@ -47,6 +47,7 @@ const form = reactive({
   name: "默认 AI 模型",
   protocol: "openai_compatible" as AiProviderProtocol,
   baseUrl: "https://api.openai.com/v1",
+  allowInsecureHttp: false,
   model: "gpt-4.1",
   isDefault: true,
   organization: "",
@@ -66,6 +67,7 @@ function loadProfileIntoForm(profile: AiProviderProfile): void {
   form.name = profile.name;
   form.protocol = profile.protocol;
   form.baseUrl = profile.baseUrl;
+  form.allowInsecureHttp = profile.allowInsecureHttp === true;
   form.model = profile.model;
   form.isDefault = profile.isDefault;
   form.organization =
@@ -96,6 +98,7 @@ function startNewProfile(preset?: AiProviderPreset): void {
   form.name = chosen.label;
   form.protocol = chosen.protocol;
   form.baseUrl = chosen.baseUrl;
+  form.allowInsecureHttp = false;
   form.model = chosen.defaultModel;
   form.isDefault = profiles.value.length === 0;
   form.organization = "";
@@ -165,6 +168,7 @@ async function handleSave(): Promise<void> {
       name: form.name.trim(),
       protocol: form.protocol,
       baseUrl: form.baseUrl.trim(),
+      ...(form.allowInsecureHttp ? { allowInsecureHttp: true } : {}),
       model: form.model.trim(),
       isDefault: form.isDefault,
       organization:
@@ -367,6 +371,10 @@ onMounted(async () => {
         <label class="field full">
           <span>Base URL</span>
           <input v-model="form.baseUrl" type="url" placeholder="https://api.openai.com/v1" />
+          <span>
+            <input v-model="form.allowInsecureHttp" type="checkbox" />
+            允许远程 HTTP（非加密，可能泄露 API Key；远程地址默认必须使用 HTTPS）
+          </span>
         </label>
 
         <label class="field full">

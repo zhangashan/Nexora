@@ -161,6 +161,13 @@ export interface LocalAgentServerOptions {
   version?: string;
   maxBodyBytes?: number;
   requireAuthOnHealth?: boolean;
+  /** SSE 最大并发连接数，默认 16。超限返回 429 TOO_MANY_SSE_CLIENTS。 */
+  maxSseClients?: number;
+  /**
+   * 是否允许通过 URL 查询参数 `?token=` 鉴权 SSE。
+   * 默认 false，仅接受 Authorization: Bearer 或 X-Nexora-Token。
+   */
+  allowQueryToken?: boolean;
   adapters?: LocalAgentAdapters;
 }
 

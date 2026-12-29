@@ -19,3 +19,4 @@ export function getProviderAdapter(protocol: AiProviderProtocol): AiProviderAdap
       return ollamaAdapter as AiProviderAdapter<AiProviderProfile>;
   }
 }
+export { AiProviderError } from "./security.js";

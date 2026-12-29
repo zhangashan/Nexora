@@ -1,3 +1,4 @@
+import { collectProviderSecrets, withProviderSecurity } from "./security.js";
 import type {
   AiConnectivityTestResult,
   AnthropicProfile,
@@ -39,7 +40,7 @@ function buildMessagesEndpoint(baseUrl: string): string {
   return `${normalized}/v1/messages`;
 }
 
-export const anthropicAdapter: AiProviderAdapter<AnthropicProfile> = {
+const baseAdapter: AiProviderAdapter<AnthropicProfile> = {
   protocol: "anthropic",
 
   async *streamChat(
@@ -90,7 +91,7 @@ export const anthropicAdapter: AiProviderAdapter<AnthropicProfile> = {
       });
 
       if (!response.ok) {
-        const detail = await readHttpErrorDetail(response);
+        const detail = await readHttpErrorDetail(response, collectProviderSecrets(options));
         yield { type: "error", error: detail, code: `HTTP_${response.status}` };
         return;
       }
@@ -267,7 +268,7 @@ export const anthropicAdapter: AiProviderAdapter<AnthropicProfile> = {
         };
       }
 
-      const detail = await readHttpErrorDetail(response);
+      const detail = await readHttpErrorDetail(response, collectProviderSecrets(options));
       return {
         profileId: options.profile.id,
         ok: false,
@@ -291,3 +292,5 @@ export const anthropicAdapter: AiProviderAdapter<AnthropicProfile> = {
     }
   },
 };
+
+export const anthropicAdapter = withProviderSecurity(baseAdapter);

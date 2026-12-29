@@ -42,13 +42,63 @@ export type GdbMiRecord =
       raw: string;
     };
 
+export const MAX_MI_NESTING_DEPTH = 128;
+
+export class GdbMiParseError extends Error {
+  readonly code: "MAX_DEPTH_EXCEEDED";
+  readonly maxDepth: number;
+
+  constructor(maxDepth: number) {
+    super("GDB/MI 解析嵌套深度超过上限 (" + maxDepth + ")");
+    this.name = "GdbMiParseError";
+    this.code = "MAX_DEPTH_EXCEEDED";
+    this.maxDepth = maxDepth;
+  }
+}
+
+export interface GdbMiParserOptions {
+  maxDepth?: number;
+}
+
+function setMiProperty(obj: MiTuple, key: string, value: MiValue): void {
+  Object.defineProperty(obj, key, {
+    value,
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  });
+}
+
+function addMiResult(obj: MiTuple, key: string, value: MiValue): void {
+  if (!Object.prototype.hasOwnProperty.call(obj, key)) {
+    setMiProperty(obj, key, value);
+    return;
+  }
+  const existing = obj[key];
+  if (Array.isArray(existing)) {
+    existing.push(value);
+  } else {
+    setMiProperty(obj, key, [existing, value]);
+  }
+}
+
 class Cursor {
   readonly input: string;
   pos = 0;
+  private depth = 0;
+  private readonly maxDepth: number;
 
-  constructor(input: string, start = 0) {
+  constructor(input: string, start = 0, maxDepth = MAX_MI_NESTING_DEPTH) {
     this.input = input;
     this.pos = start;
+    this.maxDepth = maxDepth;
+  }
+
+  private enterContainer(): void {
+    if (this.depth >= this.maxDepth) {
+      throw new GdbMiParseError(this.maxDepth);
+    }
+    this.depth += 1;
   }
 
   get eof(): boolean {
@@ -168,71 +218,75 @@ class Cursor {
 
   readTuple(): MiTuple {
     if (!this.consumeIf("{")) {
-      throw new Error(`期望 '{' 在位置 ${this.pos}`);
+      throw new Error("期望 '{' 在位置 " + this.pos);
     }
-    const obj: MiTuple = {};
-    if (this.consumeIf("}")) {
-      return obj;
-    }
-    while (!this.eof) {
-      const key = this.readIdentifier();
-      if (!key) break;
-      if (this.consumeIf("=")) {
-        const val = this.readValue();
-        const existing = obj[key];
-        if (existing === undefined) {
-          obj[key] = val;
-        } else if (Array.isArray(existing)) {
-          existing.push(val);
-        } else {
-          obj[key] = [existing, val];
-        }
-      }
-      if (this.consumeIf(",")) {
-        continue;
-      }
+    this.enterContainer();
+    try {
+      const obj: MiTuple = {};
       if (this.consumeIf("}")) {
-        break;
+        return obj;
       }
-      // 防死循环
-      this.pos += 1;
+      while (!this.eof) {
+        const key = this.readIdentifier();
+        if (!key) break;
+        if (this.consumeIf("=")) {
+          addMiResult(obj, key, this.readValue());
+        }
+        if (this.consumeIf(",")) {
+          continue;
+        }
+        if (this.consumeIf("}")) {
+          break;
+        }
+        // 防死循环
+        this.pos += 1;
+      }
+      return obj;
+    } finally {
+      this.depth -= 1;
     }
-    return obj;
   }
 
   readList(): MiValue[] {
     if (!this.consumeIf("[")) {
-      throw new Error(`期望 '[' 在位置 ${this.pos}`);
+      throw new Error("期望 '[' 在位置 " + this.pos);
     }
-    const list: MiValue[] = [];
-    if (this.consumeIf("]")) {
-      return list;
-    }
-    while (!this.eof) {
-      const ch = this.peek();
-      if (ch === '"' || ch === "{" || ch === "[") {
-        list.push(this.readValue());
-      } else {
-        // Result list 形式，如 [frame={...},frame={...}] 或 [bkpt={...}]
-        const saved = this.pos;
-        const key = this.readIdentifier();
-        if (key && this.consumeIf("=")) {
-          const val = this.readValue();
-          list.push({ [key]: val });
-        } else {
-          this.pos = saved;
-          list.push(this.readValue());
-        }
-      }
-      if (this.consumeIf(",")) {
-        continue;
-      }
+    this.enterContainer();
+    try {
+      const list: MiValue[] = [];
       if (this.consumeIf("]")) {
-        break;
+        return list;
       }
-      this.pos += 1;
+      while (!this.eof) {
+        const ch = this.peek();
+        if (ch === '"' || ch === "{" || ch === "[") {
+          list.push(this.readValue());
+        } else {
+          // Result list 形式，如 [frame={...},frame={...}] 或 [bkpt={...}]
+          const saved = this.pos;
+          const key = this.readIdentifier();
+          if (key && this.consumeIf("=")) {
+            const val = this.readValue();
+            const entry: MiTuple = {};
+            setMiProperty(entry, key, val);
+            list.push(entry);
+          } else {
+            this.pos = saved;
+            list.push(this.readValue());
+          }
+        }
+        if (this.consumeIf(",")) {
+          continue;
+        }
+        if (this.consumeIf("]")) {
+          break;
+        }
+        this.pos += 1;
+      }
+      return list;
+    } finally {
+      this.depth -= 1;
     }
-    return list;
   }
 
   readCommaSeparatedResults(): MiTuple {
@@ -241,15 +295,7 @@ class Cursor {
       const key = this.readIdentifier();
       if (!key) break;
       if (this.consumeIf("=")) {
-        const val = this.readValue();
-        const existing = results[key];
-        if (existing === undefined) {
-          results[key] = val;
-        } else if (Array.isArray(existing)) {
-          existing.push(val);
-        } else {
-          results[key] = [existing, val];
-        }
+        addMiResult(results, key, this.readValue());
       }
     }
     return results;
@@ -257,6 +303,16 @@ class Cursor {
 }
 
 export class GdbMiParser {
+  private readonly maxDepth: number;
+
+  constructor(options?: GdbMiParserOptions | number) {
+    const requested = typeof options === "number" ? options : options?.maxDepth ?? MAX_MI_NESTING_DEPTH;
+    if (!Number.isInteger(requested) || requested < 1 || requested > 512) {
+      throw new RangeError("GDB/MI 最大嵌套深度必须是 1 到 512 之间的整数");
+    }
+    this.maxDepth = requested;
+  }
+
   parseLine(rawLine: string): GdbMiRecord {
     const line = rawLine.replace(/\r?\n$/, "");
     const trimmed = line.trim();
@@ -299,7 +355,7 @@ export class GdbMiParser {
       return { kind: "unknown", raw: line };
     }
 
-    const cursor = new Cursor(rest, 0);
+    const cursor = new Cursor(rest, 0, this.maxDepth);
     const recordClass = cursor.readIdentifier();
     const results = cursor.readCommaSeparatedResults();
 

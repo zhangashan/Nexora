@@ -84,10 +84,154 @@ export const defaultNodeProcessSpawner: ProcessSpawner = (command, args, options
   };
 };
 
+export class OpenOcdValidationError extends Error {
+  readonly code = "INVALID_OPENOCD_CONFIG";
+
+  constructor(field: string, reason: string) {
+    super("OpenOCD 配置项 " + field + " 无效: " + reason);
+    this.name = "OpenOcdValidationError";
+  }
+}
+
+function hasControlChars(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const c = value.charCodeAt(i);
+    if (c < 0x20 || c === 0x7f || c === 0x2028 || c === 0x2029) return true;
+  }
+  return false;
+}
+
+function checkText(field: string, value: unknown): asserts value is string {
+  if (typeof value !== "string" || value.trim().length === 0) {
+    throw new OpenOcdValidationError(field, "必须是非空字符串");
+  }
+  if (hasControlChars(value)) {
+    throw new OpenOcdValidationError(field, "禁止包含换行、NUL 或其他控制字符");
+  }
+}
+
+function checkPath(field: string, value: unknown): void {
+  checkText(field, value);
+  if (value.trimStart().startsWith("-")) {
+    throw new OpenOcdValidationError(field, "路径不能以 '-' 开头");
+  }
+  const forbidden = [";", "[", "]", "$", "{", "}", '"', "'", String.fromCharCode(96), "|", "&", "<", ">"];
+  if (forbidden.some((ch) => value.includes(ch))) {
+    throw new OpenOcdValidationError(field, "路径包含禁止的命令或 Tcl 特殊字符");
+  }
+}
+
+const SERIAL_RE = /^[A-Za-z0-9][A-Za-z0-9_.:-]*$/;
+
+function checkSerial(field: string, value: unknown): void {
+  checkText(field, value);
+  if (value.length > 128 || !SERIAL_RE.test(value)) {
+    throw new OpenOcdValidationError(field, "序列号只能包含字母、数字及 _ . : -");
+  }
+}
+
+function checkPort(field: string, value: unknown): void {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > 65535) {
+    throw new OpenOcdValidationError(field, "端口必须是 1 到 65535 之间的整数");
+  }
+}
+
+const SAFE_OPENOCD_COMMANDS: RegExp[] = [
+  /^(?:adapter speed|adapter_khz) (?:0|[1-9]\d{0,5})$/,
+  /^(?:adapter serial|adapter_serial) [A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/,
+  /^transport select (?:jtag|swd|hla_jtag|hla_swd|dapdirect_jtag|dapdirect_swd)$/,
+  /^reset_config (?:(?:none|srst_only|trst_only|trst_and_srst|srst_gates|trst_gates|srst_nogate|trst_nogate|srst_open_drain|trst_open_drain|srst_push_pull|trst_push_pull|connect_assert_srst|connect_deassert_srst|connect_assert_trst|connect_deassert_trst) ?)+$/,
+  /^debug_level [0-4]$/,
+  /^(?:gdb_port|tcl_port|telnet_port) (?:disabled|[1-9]\d{0,4})$/,
+  /^bindto (?:localhost|127\.0\.0\.1|::1)$/,
+  /^(?:init|halt)$/,
+  /^reset (?:init|halt|run)$/,
+];
+
+function checkCommand(field: string, value: unknown): void {
+  checkText(field, value);
+  if (!SAFE_OPENOCD_COMMANDS.some((re) => re.test(value))) {
+    throw new OpenOcdValidationError(field, "命令不在允许的 OpenOCD 白名单中，禁止 Tcl 执行或命令拼接");
+  }
+  const port = /^(?:gdb_port|tcl_port|telnet_port) (\d+)$/.exec(value);
+  if (port) checkPort(field, Number(port[1]));
+}
+
+function checkList(field: string, value: unknown): asserts value is string[] {
+  if (!Array.isArray(value)) {
+    throw new OpenOcdValidationError(field, "必须是字符串数组");
+  }
+}
+
+function checkExtraArgs(extra: string[]): void {
+  for (let i = 0; i < extra.length; i++) {
+    const arg = extra[i];
+    checkText("extraArgs", arg);
+    if (arg === "-d" || arg === "--debug") continue;
+
+    let option = arg;
+    let value: unknown;
+    let inline = false;
+    if (arg.startsWith("--") && arg.includes("=")) {
+      const idx = arg.indexOf("=");
+      option = arg.slice(0, idx);
+      value = arg.slice(idx + 1);
+      inline = true;
+    }
+
+    const isPath = ["-f", "--file", "-s", "--search", "-l", "--log_output"].includes(option);
+    const isCommand = option === "-c" || option === "--command";
+    if (!isPath && !isCommand) {
+      throw new OpenOcdValidationError("extraArgs", "不允许的附加启动参数");
+    }
+    if (!inline) {
+      i += 1;
+      if (i >= extra.length) {
+        throw new OpenOcdValidationError("extraArgs", "附加启动参数缺少取值");
+      }
+      value = extra[i];
+    }
+    if (isCommand) checkCommand("extraArgs", value);
+    else checkPath("extraArgs", value);
+  }
+}
+
+export function validateOpenOcdConfig(config: OpenOcdLaunchConfig): void {
+  if (config.executablePath !== undefined) {
+    checkText("executablePath", config.executablePath);
+  }
+  if (config.interfaceKind !== undefined &&
+      !["esp32s3_builtin", "ftdi_esp_prog", "custom"].includes(config.interfaceKind)) {
+    throw new OpenOcdValidationError("interfaceKind", "不支持的调试接口类型");
+  }
+  for (const field of ["gdbPort", "tclPort", "telnetPort"] as const) {
+    if (config[field] !== undefined) checkPort(field, config[field]);
+  }
+  for (const field of ["configFiles", "searchDirs"] as const) {
+    const list = config[field];
+    if (list !== undefined) {
+      checkList(field, list);
+      for (const item of list) checkPath(field, item);
+    }
+  }
+  if (config.adapterSerial !== undefined && config.adapterSerial !== "") {
+    checkSerial("adapterSerial", config.adapterSerial);
+  }
+  if (config.extraCommands !== undefined) {
+    checkList("extraCommands", config.extraCommands);
+    for (const cmd of config.extraCommands) checkCommand("extraCommands", cmd);
+  }
+  if (config.extraArgs !== undefined) {
+    checkList("extraArgs", config.extraArgs);
+    checkExtraArgs(config.extraArgs);
+  }
+}
+
 /**
  * 依据接口类型（ESP32-S3 内置 USB-JTAG / 外部 FTDI ESP-Prog / 自定义 cfg）与端口参数生成 OpenOCD 启动参数。
  */
 export function buildOpenOcdArgs(config: OpenOcdLaunchConfig = {}): string[] {
+  validateOpenOcdConfig(config);
   const args: string[] = [];
   const interfaceKind = config.interfaceKind ?? "esp32s3_builtin";
   const gdbPort = config.gdbPort ?? 3333;
@@ -186,9 +330,9 @@ export class OpenOcdProcessManager {
   }
 
   async start(overrideConfig?: Partial<OpenOcdLaunchConfig>): Promise<void> {
-    if (overrideConfig) {
-      this.config = { ...this.config, ...overrideConfig };
-    }
+    const candidate = overrideConfig ? { ...this.config, ...overrideConfig } : this.config;
+    validateOpenOcdConfig(candidate);
+    this.config = candidate;
     if (this.status === "running" && this.proc) {
       return;
     }
@@ -338,6 +482,7 @@ export class OpenOcdProcessManager {
   }
 
   async restart(overrideConfig?: Partial<OpenOcdLaunchConfig>): Promise<void> {
+    validateOpenOcdConfig(overrideConfig ? { ...this.config, ...overrideConfig } : this.config);
     await this.stop();
     await this.start(overrideConfig);
   }

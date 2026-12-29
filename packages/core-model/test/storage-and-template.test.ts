@@ -65,3 +65,66 @@ describe("文件系统读写 (14.2 目录结构) 与基准模板验证", () => {
     expect(checkReferentialIntegrity(loaded.project).valid).toBe(true);
   });
 });
+
+describe("SEC-04 页面 ID 路径穿越防护", () => {
+  const tempDirs: string[] = [];
+
+  afterEach(async () => {
+    for (const dir of tempDirs.splice(0)) {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  const traversalIds = [
+    "../evil",
+    "../../../nexsec_traversal_poc",
+    "a/b",
+    "a\\b",
+    "page_main\u0000",
+    "page_../evil",
+    "..",
+    "page_main/../../outside",
+  ];
+
+  it("saveProjectToDir 拒绝路径穿越页面 ID，且不会写出项目目录之外", async () => {
+    const baseTmp = await mkdtemp(path.join(os.tmpdir(), "nexora-sec04-save-"));
+    tempDirs.push(baseTmp);
+    const projectDir = path.join(baseTmp, "proj");
+
+    for (const badId of traversalIds) {
+      const project = createEsp32S3MotorDemoProject();
+      project.ui.pages[0].id = badId as typeof project.ui.pages[0].id;
+      await expect(saveProjectToDir(project, projectDir)).rejects.toThrow(/非法页面 ID/);
+    }
+
+    const escaped = path.join(baseTmp, "nexsec_traversal_poc.json");
+    const escapedEvil = path.join(baseTmp, "evil.json");
+    await expect(readFile(escaped, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(readFile(escapedEvil, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("loadProjectFromDir 拒绝 pages.json 中的路径穿越 file/id", async () => {
+    const baseTmp = await mkdtemp(path.join(os.tmpdir(), "nexora-sec04-load-"));
+    tempDirs.push(baseTmp);
+    const projectDir = path.join(baseTmp, "proj");
+    const project = createEsp32S3MotorDemoProject();
+    await saveProjectToDir(project, projectDir);
+
+    const outside = path.join(baseTmp, "outside.json");
+    await writeFile(outside, JSON.stringify(project.ui.pages[0]), "utf8");
+
+    const pagesJson = path.join(projectDir, "ui", "pages.json");
+    const attacks = [
+      { id: "page_main", file: "../../outside.json" },
+      { id: "page_main", file: "..\\..\\outside.json" },
+      { id: "../evil", file: "pages/page_main.json" },
+      { id: "page_main", file: "pages/page_main.json\u0000" },
+      { id: "a/b", file: "pages/page_main.json" },
+    ];
+
+    for (const attack of attacks) {
+      await writeFile(pagesJson, JSON.stringify([attack], null, 2), "utf8");
+      await expect(loadProjectFromDir(projectDir)).rejects.toThrow(/非法/);
+    }
+  });
+});

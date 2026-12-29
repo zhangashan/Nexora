@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import NxBadge from "../ds/NxBadge.vue";
 import NxIcon from "../ds/NxIcon.vue";
 import {
   DEFAULT_LOCAL_AGENT_SETTINGS,
+  hydrateLocalAgentToken,
   loadLocalAgentSettings,
+  persistTokenSecurely,
   saveLocalAgentSettings,
   testLocalAgentHealth,
   type LocalAgentHealthResponse,
@@ -17,13 +19,31 @@ const lastLatency = ref<number | null>(null);
 const health = ref<LocalAgentHealthResponse | null>(null);
 const errorMsg = ref("");
 const ok = ref<boolean | null>(null);
+const tokenBackend = ref<"safeStorage" | "session" | "memory" | "unknown">("unknown");
 
-onMounted(() => {
-  settings.value = loadLocalAgentSettings();
+const tokenHint = computed(() => {
+  switch (tokenBackend.value) {
+    case "safeStorage":
+      return "Token 已通过 Electron safeStorage 加密保存（不写入 localStorage）";
+    case "session":
+      return "浏览器回退：Token 仅存 sessionStorage / 内存，刷新标签页后可能丢失";
+    case "memory":
+      return "Token 仅保存在内存中，不会写入 localStorage";
+    default:
+      return "Token 不会写入 localStorage；Electron 下优先 safeStorage";
+  }
 });
 
-function persist() {
+onMounted(async () => {
+  settings.value = loadLocalAgentSettings();
+  const hydrated = await hydrateLocalAgentToken();
+  settings.value = { ...settings.value, token: hydrated };
+  tokenBackend.value = (window.nexoraElectron ?? window.nexora)?.secrets ? "safeStorage" : "session";
+});
+
+async function persist() {
   saveLocalAgentSettings(settings.value);
+  tokenBackend.value = await persistTokenSecurely(settings.value.token);
 }
 
 async function runHealthCheck() {
@@ -31,7 +51,7 @@ async function runHealthCheck() {
   errorMsg.value = "";
   health.value = null;
   ok.value = null;
-  persist();
+  await persist();
   try {
     const result = await testLocalAgentHealth(settings.value);
     lastLatency.value = result.latencyMs;
@@ -47,9 +67,9 @@ async function runHealthCheck() {
   }
 }
 
-function resetDefaults() {
+async function resetDefaults() {
   settings.value = { ...DEFAULT_LOCAL_AGENT_SETTINGS };
-  persist();
+  await persist();
   health.value = null;
   ok.value = null;
   errorMsg.value = "";
@@ -62,7 +82,7 @@ function resetDefaults() {
     <div class="head">
       <div>
         <h3>Web / Local Agent 桥接设置</h3>
-        <p class="sub">@nexora/local-agent LocalAgentClient · 浏览器仅调用 /health 等 HTTP API（不打包 Node server）</p>
+        <p class="sub">@nexora/local-agent LocalAgentClient · Token 不落盘到 localStorage（SEC-19）</p>
       </div>
       <NxBadge :tone="ok === true ? 'success' : ok === false ? 'danger' : 'neutral'">
         {{ ok === true ? '连通' : ok === false ? '失败' : '未测试' }}
@@ -77,8 +97,14 @@ function resetDefaults() {
       </label>
       <label class="field">
         <span>Auth Token</span>
-        <input v-model="settings.token" type="password" placeholder="本地 Agent Token（仅保存在本机设置）" @change="persist" />
+        <input
+          v-model="settings.token"
+          type="password"
+          placeholder="本地 Agent Token（加密 / 会话存储，不写 localStorage）"
+          @change="persist"
+        />
       </label>
+      <p class="hint">{{ tokenHint }}</p>
       <div class="actions">
         <button class="btn primary" :disabled="busy" @click="runHealthCheck">
           <NxIcon name="check" :size="13" /> 测试 /health

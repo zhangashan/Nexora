@@ -13,6 +13,10 @@ extern "C" {
 #define NEXORA_ASSET_MAX_SLOTS  16u
 #define NEXORA_ASSET_MAX_CHUNKS 512u
 
+#ifndef NEXORA_ASSET_MAX_BYTES
+#define NEXORA_ASSET_MAX_BYTES (4U * 1024U * 1024U)
+#endif
+
 typedef struct {
     char asset_id[NEXORA_ASSET_ID_MAX_LEN];
     nexora_asset_kind_t kind;

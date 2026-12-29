@@ -1,3 +1,4 @@
+import { collectProviderSecrets, withProviderSecurity } from "./security.js";
 import type {
   AiConnectivityTestResult,
   OpenAiCompatibleProfile,
@@ -38,7 +39,7 @@ function buildEndpoint(baseUrl: string, suffix: string): string {
   return `${normalized}${suffix}`;
 }
 
-export const openAiCompatibleAdapter: AiProviderAdapter<OpenAiCompatibleProfile> = {
+const baseAdapter: AiProviderAdapter<OpenAiCompatibleProfile> = {
   protocol: "openai_compatible",
 
   async *streamChat(
@@ -78,7 +79,7 @@ export const openAiCompatibleAdapter: AiProviderAdapter<OpenAiCompatibleProfile>
       });
 
       if (!response.ok) {
-        const detail = await readHttpErrorDetail(response);
+        const detail = await readHttpErrorDetail(response, collectProviderSecrets(options));
         yield { type: "error", error: detail, code: `HTTP_${response.status}` };
         return;
       }
@@ -212,7 +213,7 @@ export const openAiCompatibleAdapter: AiProviderAdapter<OpenAiCompatibleProfile>
         signal: timeout.signal,
       });
       if (!response.ok) {
-        throw new Error(await readHttpErrorDetail(response));
+        throw new Error(await readHttpErrorDetail(response, collectProviderSecrets(options)));
       }
       const json = (await response.json()) as { data?: Array<{ id?: string }> };
       return (json.data ?? [])
@@ -287,7 +288,7 @@ export const openAiCompatibleAdapter: AiProviderAdapter<OpenAiCompatibleProfile>
             testedAt,
           };
         }
-        const detail = await readHttpErrorDetail(chatResp);
+        const detail = await readHttpErrorDetail(chatResp, collectProviderSecrets(options));
         return {
           profileId: options.profile.id,
           ok: false,
@@ -299,7 +300,7 @@ export const openAiCompatibleAdapter: AiProviderAdapter<OpenAiCompatibleProfile>
       }
 
       const latencyMs = Math.max(1, Math.round(performance.now() - startedAt));
-      const detail = await readHttpErrorDetail(modelsResp);
+      const detail = await readHttpErrorDetail(modelsResp, collectProviderSecrets(options));
       return {
         profileId: options.profile.id,
         ok: false,
@@ -323,3 +324,5 @@ export const openAiCompatibleAdapter: AiProviderAdapter<OpenAiCompatibleProfile>
     }
   },
 };
+
+export const openAiCompatibleAdapter = withProviderSecurity(baseAdapter);

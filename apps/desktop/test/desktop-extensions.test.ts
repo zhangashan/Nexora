@@ -13,6 +13,7 @@ import {
   DEFAULT_LOCAL_AGENT_SETTINGS,
   createLocalAgentClient,
   loadLocalAgentSettings,
+  resetLocalAgentTokenMemory,
   saveLocalAgentSettings,
   testLocalAgentHealth,
 } from "../src/services/localAgentService.js";
@@ -48,6 +49,7 @@ describe("@nexora/desktop Phase 4B extensions", () => {
     (globalThis as { localStorage?: Storage }).localStorage = storage;
     __resetMemoryFs();
     resetDesktopPluginManager();
+    resetLocalAgentTokenMemory();
     setActivePinia(createPinia());
   });
 
@@ -161,14 +163,18 @@ describe("@nexora/desktop Phase 4B extensions", () => {
   });
 
   describe("Local Agent bridge client wiring", () => {
-    it("persists base URL / token settings", () => {
+    it("persists base URL and keeps token out of localStorage", () => {
       saveLocalAgentSettings({
         baseUrl: "http://127.0.0.1:47890/",
         token: "secret-token",
       });
       const loaded = loadLocalAgentSettings();
       expect(loaded.baseUrl).toBe("http://127.0.0.1:47890");
-      expect(loaded.token).toBe("secret-token");
+      expect(loaded.token).toBe("secret-token"); // session/memory
+      const raw = storage.getItem("nexora.desktop.localAgent.v1");
+      expect(raw).toBeTruthy();
+      expect(raw!).not.toContain("secret-token");
+      expect(raw!).not.toContain('"token"');
       expect(DEFAULT_LOCAL_AGENT_SETTINGS.baseUrl).toContain("127.0.0.1");
     });
 

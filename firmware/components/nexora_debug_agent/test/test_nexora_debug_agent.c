@@ -264,12 +264,71 @@ static void test_asset_cache_chunking_and_rollback(void) {
     printf("  [PASS] test_asset_cache_chunking_and_rollback\n");
 }
 
+static void test_asset_cache_rejects_unsafe_input(void) {
+    nexora_asset_cache_t cache;
+    nexora_asset_cache_init(&cache);
+
+    uint8_t data[4] = { 1u, 2u, 3u, 4u };
+    uint32_t full_crc = nexora_crc32(data, sizeof(data));
+
+    /* SEC-05: 零长度与超限资源必须拒绝，且不得分配暂存区。 */
+    assert(nexora_asset_cache_begin(&cache, "asset_zero", NEXORA_ASSET_IMAGE, 0u, 1u, 1u, 0u) == NEXORA_ERR_BAD_PAYLOAD);
+    assert(!cache.staging.in_progress && cache.staging.staging_buf == NULL);
+    assert(nexora_asset_cache_begin(&cache, "asset_big", NEXORA_ASSET_IMAGE, NEXORA_ASSET_MAX_BYTES + 1u, 512u, 65535u, 0u) == NEXORA_ERR_OUT_OF_MEMORY);
+    assert(!cache.staging.in_progress && cache.staging.staging_buf == NULL);
+    assert(nexora_asset_cache_begin(&cache, "asset_big", NEXORA_ASSET_IMAGE, 0xFFFFFFFFU, 1u, 1u, 0u) == NEXORA_ERR_OUT_OF_MEMORY);
+    assert(!cache.staging.in_progress && cache.staging.staging_buf == NULL);
+
+    /* 总长度与分块容量不一致。 */
+    assert(nexora_asset_cache_begin(&cache, "asset_bad", NEXORA_ASSET_IMAGE, 100u, 1u, 50u, 0u) == NEXORA_ERR_BAD_PAYLOAD);
+    assert(nexora_asset_cache_begin(&cache, "asset_bad", NEXORA_ASSET_IMAGE, 10u, 3u, 50u, 0u) == NEXORA_ERR_BAD_PAYLOAD);
+    assert(!cache.staging.in_progress && cache.staging.staging_buf == NULL);
+
+    /* 边界值：恰好等于上限允许分配。 */
+    {
+        uint32_t max_bytes = NEXORA_ASSET_MAX_BYTES;
+        uint32_t chunk = (max_bytes + 511u) / 512u;
+        assert(chunk > 0u && chunk <= 65535u);
+        assert(nexora_asset_cache_begin(&cache, "asset_max", NEXORA_ASSET_RAW, max_bytes, (uint16_t)((max_bytes + chunk - 1u) / chunk), (uint16_t)chunk, 0u) == NEXORA_ERR_OK);
+        assert(cache.staging.staging_buf != NULL);
+        nexora_asset_cache_abort(&cache, "asset_max");
+    }
+
+    assert(nexora_asset_cache_begin(&cache, "asset_ok", NEXORA_ASSET_IMAGE, 4u, 1u, 4u, full_crc) == NEXORA_ERR_OK);
+    uint8_t *staging = cache.staging.staging_buf;
+
+    /* 非法 BEGIN 不影响当前合法传输。 */
+    assert(nexora_asset_cache_begin(&cache, "asset_big", NEXORA_ASSET_IMAGE, 0xFFFFFFFFU, 1u, 1u, 0u) == NEXORA_ERR_OUT_OF_MEMORY);
+    assert(cache.staging.staging_buf == staging);
+
+    /* SEC-15: 非零长度的空指针。 */
+    assert(nexora_asset_cache_write_chunk(&cache, "asset_ok", 0u, 0u, NULL, 4u) == NEXORA_ERR_BAD_PAYLOAD);
+    assert(cache.staging.received_chunks == 0u);
+    assert(nexora_asset_cache_write_chunk(&cache, "asset_ok", 0u, nexora_crc16_ccitt(NULL, 0u), NULL, 0u) == NEXORA_ERR_OK);
+
+    assert(nexora_asset_cache_write_chunk(&cache, "asset_ok", 0u, nexora_crc16_ccitt(data, sizeof(data)), data, sizeof(data)) == NEXORA_ERR_OK);
+    assert(nexora_asset_cache_write_chunk(&cache, "asset_ok", 1u, 0u, data, sizeof(data)) == NEXORA_ERR_ASSET_SEQ_ERROR);
+    assert(nexora_asset_cache_commit(&cache, "asset_ok", full_crc) == NEXORA_ERR_OK);
+    const nexora_asset_slot_t *active = nexora_asset_cache_get_active(&cache, "asset_ok");
+    assert(active != NULL && active->size_bytes == 4u);
+
+    /* 拒绝非法更新后保留已激活资源。 */
+    assert(nexora_asset_cache_begin(&cache, "asset_ok", NEXORA_ASSET_IMAGE, 0u, 1u, 4u, 0u) != NEXORA_ERR_OK);
+    assert(nexora_asset_cache_begin(&cache, "asset_ok", NEXORA_ASSET_IMAGE, NEXORA_ASSET_MAX_BYTES + 1u, 512u, 65535u, 0u) != NEXORA_ERR_OK);
+    active = nexora_asset_cache_get_active(&cache, "asset_ok");
+    assert(active != NULL && memcmp(active->data, data, sizeof(data)) == 0);
+
+    nexora_asset_cache_deinit(&cache);
+    printf("  [PASS] test_asset_cache_rejects_unsafe_input\n");
+}
+
 int main(void) {
     printf("Running nexora_debug_agent C11 host unit tests...\n");
     test_golden_frame_and_crc();
     test_widget_registry();
     test_streaming_parser_lvgl_queue_and_handshake();
     test_asset_cache_chunking_and_rollback();
+    test_asset_cache_rejects_unsafe_input();
     printf("All nexora_debug_agent C tests passed!\n");
     return 0;
 }

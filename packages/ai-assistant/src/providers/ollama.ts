@@ -1,3 +1,4 @@
+import { collectProviderSecrets, withProviderSecurity } from "./security.js";
 import {
   DEFAULT_OLLAMA_BASE_URL,
   type AiConnectivityTestResult,
@@ -47,7 +48,7 @@ interface OllamaChatChunk {
   error?: string;
 }
 
-export const ollamaAdapter: AiProviderAdapter<OllamaProfile> = {
+const baseAdapter: AiProviderAdapter<OllamaProfile> = {
   protocol: "ollama",
 
   async listModels(
@@ -67,7 +68,7 @@ export const ollamaAdapter: AiProviderAdapter<OllamaProfile> = {
         signal: timeout.signal,
       });
       if (!response.ok) {
-        throw new Error(await readHttpErrorDetail(response));
+        throw new Error(await readHttpErrorDetail(response, collectProviderSecrets(options)));
       }
       const json = (await response.json()) as {
         models?: Array<{ name?: string; model?: string }>;
@@ -119,7 +120,7 @@ export const ollamaAdapter: AiProviderAdapter<OllamaProfile> = {
       });
 
       if (!response.ok) {
-        const detail = await readHttpErrorDetail(response);
+        const detail = await readHttpErrorDetail(response, collectProviderSecrets(options));
         yield { type: "error", error: detail, code: `HTTP_${response.status}` };
         return;
       }
@@ -249,3 +250,5 @@ export const ollamaAdapter: AiProviderAdapter<OllamaProfile> = {
     }
   },
 };
+
+export const ollamaAdapter = withProviderSecurity(baseAdapter);

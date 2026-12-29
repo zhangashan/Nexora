@@ -87,6 +87,104 @@ export function redactSecretsInText(text: string, knownSecrets: readonly string[
   return result;
 }
 
+const ERROR_REDACTED = "[REDACTED_API_KEY]";
+
+/**
+ * 脱敏上游 AI 服务错误详情：保留 HTTP 状态、错误类型和诊断字段名，移除凭据值。
+ */
+export function redactUpstreamErrorText(
+  text: string,
+  knownSecrets: readonly string[] = []
+): string {
+  let result = text;
+  const secrets = knownSecrets
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0)
+    .sort((a, b) => b.length - a.length);
+  for (const secret of secrets) {
+    if (secret.length >= 4 || result === secret) {
+      result = result.split(secret).join(ERROR_REDACTED);
+    }
+  }
+
+  // URL 中内嵌的用户名/密码：https://user:password@host
+  result = result.replace(
+    /\b(https?:\/\/)[^\s/@:]+:[^\s/@]+@/gi,
+    "$1" + ERROR_REDACTED + "@"
+  );
+
+  // 具名字段：api_key=...、"api_key": "..."、x-api-key: ...、Authorization: Bearer ...
+  const fieldPattern =
+    /(^|[^A-Za-z0-9_-])((?:\\*["'])?(?:[A-Za-z0-9]+[_-])*?(?:(?:proxy-)?authorization|(?:x[-_])?api[-_]?key|(?:[A-Za-z0-9]+[-_])?(?:access|refresh|id|auth|session|bearer)[-_]?token|token|client[-_]?secret|secret|password|set-cookie|cookie)(?:\\*["'])?)(\s*[:=]\s*)/gi;
+
+  let output = "";
+  let cursor = 0;
+  let match: RegExpExecArray | null;
+  while ((match = fieldPattern.exec(result)) !== null) {
+    const valueStart = match.index + match[0].length;
+    const rest = result.slice(valueStart);
+    let consumed = 0;
+    let replacement = "";
+
+    const escapedQuote = /^\\"((?:(?!\\")[\s\S])*)(\\")?/.exec(rest);
+    if (rest.startsWith('\\"') && escapedQuote) {
+      consumed = escapedQuote[0].length;
+      replacement = '\\"' + ERROR_REDACTED + (escapedQuote[2] ?? "");
+    } else if (rest[0] === '"' || rest[0] === "'") {
+      const quote = rest[0];
+      let i = 1;
+      let closed = false;
+      while (i < rest.length) {
+        if (rest[i] === "\\") {
+          i += 2;
+          continue;
+        }
+        if (rest[i] === quote) {
+          i += 1;
+          closed = true;
+          break;
+        }
+        i += 1;
+      }
+      consumed = Math.min(i, rest.length);
+      replacement = quote + ERROR_REDACTED + (closed ? quote : "");
+    } else {
+      const isHeader = /authorization|cookie/i.test(match[2]);
+      const unquoted = isHeader
+        ? /^(?:(?:Bearer|Basic|Token|Digest)\s+)?[^\r\n,;&}\]"']+/i.exec(rest)
+        : /^(?:(?:Bearer|Basic)\s+)?[^\s,;&}\]\)"'\\]+/i.exec(rest);
+      if (unquoted) {
+        consumed = unquoted[0].length;
+        if (unquoted[0] === ERROR_REDACTED) {
+          replacement = ERROR_REDACTED;
+        } else {
+          const scheme = /^(Bearer|Basic)\s+/i.exec(unquoted[0]);
+          replacement = (scheme ? scheme[0] : "") + ERROR_REDACTED;
+        }
+      }
+    }
+
+    output += result.slice(cursor, valueStart) + replacement;
+    cursor = valueStart + consumed;
+    fieldPattern.lastIndex = cursor;
+  }
+  result = output + result.slice(cursor);
+
+  // 独立出现的 Bearer / Basic 凭据
+  result = result.replace(
+    /\b(Bearer)\s+(?!\[REDACTED_API_KEY\])[A-Za-z0-9._~+/=\-]+/gi,
+    "$1 " + ERROR_REDACTED
+  );
+
+  // OpenAI / Anthropic / OpenRouter 等 sk-* 密钥（含服务端部分掩码形式）
+  result = result.replace(
+    /(?<![A-Za-z0-9])sk-[A-Za-z0-9_*\-]*/gi,
+    ERROR_REDACTED
+  );
+
+  return redactSecretsInText(result, knownSecrets);
+}
+
 /**
  * 断言给定 JSON 序列化结果中不包含明文 apiKey 字段或已知明文密钥。
  * 用于防止密钥写入 project.json 或工程文件。

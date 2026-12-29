@@ -1,3 +1,5 @@
+import { redactUpstreamErrorText } from "./secrets.js";
+
 /**
  * 零依赖原生流式解析器（SSE 与 NDJSON）及超时控制辅助函数
  */
@@ -166,30 +168,69 @@ export function normalizeBaseUrl(baseUrl: string): string {
 
 /**
  * 读取 HTTP 错误响应体摘要，避免抛出空洞状态码。
+ * 返回前统一脱敏服务端可能回显的 API Key、Token 等凭据。
  */
-export async function readHttpErrorDetail(response: Response): Promise<string> {
+export async function readHttpErrorDetail(
+  response: Response,
+  knownSecrets: readonly string[] = []
+): Promise<string> {
+  const redact = (value: string): string => redactUpstreamErrorText(value, knownSecrets);
+  const fallback = (): string =>
+    redact(`HTTP ${response.status} ${response.statusText}`.trim());
   try {
     const raw = await response.text();
     if (!raw.trim()) {
-      return `HTTP ${response.status} ${response.statusText}`.trim();
+      return fallback();
     }
     try {
       const parsed = JSON.parse(raw) as Record<string, unknown>;
       const errObj = parsed.error as Record<string, unknown> | string | undefined;
       if (typeof errObj === "string" && errObj.trim()) {
-        return `HTTP ${response.status}: ${errObj}`;
+        return `HTTP ${response.status}: ${redact(errObj)}`;
       }
       if (errObj && typeof errObj === "object" && typeof errObj.message === "string") {
-        return `HTTP ${response.status}: ${errObj.message}`;
+        const errorType =
+          typeof errObj.type === "string" && errObj.type.trim()
+            ? ` [${redact(errObj.type)}]`
+            : "";
+        return `HTTP ${response.status}${errorType}: ${redact(errObj.message)}`;
       }
       if (typeof parsed.message === "string") {
-        return `HTTP ${response.status}: ${parsed.message}`;
+        return `HTTP ${response.status}: ${redact(parsed.message)}`;
       }
+      // 结构化解析后逐字段脱敏，避免非字符串或嵌套的凭据字段被遗漏
+      return `HTTP ${response.status}: ${redact(JSON.stringify(redactErrorJson(parsed, knownSecrets))).slice(0, 300)}`;
     } catch {
       // 非 JSON 错误体直接截取文本
     }
-    return `HTTP ${response.status}: ${raw.slice(0, 300)}`;
+    // 必须先脱敏再截断，避免截断后的部分密钥无法被识别
+    return `HTTP ${response.status}: ${redact(raw).slice(0, 300)}`;
   } catch {
-    return `HTTP ${response.status} ${response.statusText}`.trim();
+    return fallback();
   }
+}
+
+const SENSITIVE_ERROR_FIELD =
+  /(?:authorization|api[-_]?key|token|secret|password|cookie|credential)/i;
+
+function redactErrorJson(value: unknown, knownSecrets: readonly string[]): unknown {
+  if (typeof value === "string") return redactUpstreamErrorText(value, knownSecrets);
+  if (Array.isArray(value)) return value.map((v) => redactErrorJson(v, knownSecrets));
+  if (value && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [key, val] of Object.entries(value)) {
+      const safe =
+        SENSITIVE_ERROR_FIELD.test(key) && val !== null && val !== undefined
+          ? "[REDACTED_API_KEY]"
+          : redactErrorJson(val, knownSecrets);
+      Object.defineProperty(out, key, {
+        value: safe,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    }
+    return out;
+  }
+  return value;
 }

@@ -517,6 +517,7 @@ export interface AssetBeginPayload {
 }
 
 export function encodeAssetBegin(p: AssetBeginPayload): Uint8Array {
+  validateAssetBegin(p);
   return new BinaryWriter()
     .writeString(p.assetId)
     .writeU8(AssetKindCode[p.assetKind])
@@ -525,6 +526,24 @@ export function encodeAssetBegin(p: AssetBeginPayload): Uint8Array {
     .writeU16(p.chunkSize)
     .writeU32(p.fullCrc32)
     .toUint8Array();
+}
+
+export const NEXORA_ASSET_MAX_BYTES = 4 * 1024 * 1024;
+
+export function validateAssetBegin(p: Pick<AssetBeginPayload, "totalBytes" | "totalChunks" | "chunkSize">): void {
+  const { totalBytes, totalChunks, chunkSize } = p;
+  if (!Number.isInteger(totalBytes) || totalBytes <= 0 || totalBytes > NEXORA_ASSET_MAX_BYTES) {
+    throw new Error("资源长度无效或超过上限 (" + NEXORA_ASSET_MAX_BYTES + " 字节): " + totalBytes);
+  }
+  if (!Number.isInteger(totalChunks) || totalChunks < 1 || totalChunks > 512 ||
+      !Number.isInteger(chunkSize) || chunkSize < 1 || chunkSize > 65535) {
+    throw new Error("资源分块参数无效");
+  }
+  const capacity = totalChunks * chunkSize;
+  if (!Number.isSafeInteger(capacity) || capacity > 0xffffffff ||
+      totalBytes > capacity || totalBytes <= capacity - chunkSize) {
+    throw new Error("资源总长度与分块数量不一致");
+  }
 }
 
 export function decodeAssetBegin(bytes: Uint8Array): AssetBeginPayload {
@@ -538,7 +557,7 @@ export function decodeAssetBegin(bytes: Uint8Array): AssetBeginPayload {
     3: "audio",
     4: "raw",
   };
-  return {
+  const decoded: AssetBeginPayload = {
     assetId,
     assetKind: kindMap[kindByte] ?? "raw",
     totalBytes: r.readU32(),
@@ -546,6 +565,8 @@ export function decodeAssetBegin(bytes: Uint8Array): AssetBeginPayload {
     chunkSize: r.readU16(),
     fullCrc32: r.readU32(),
   };
+  validateAssetBegin(decoded);
+  return decoded;
 }
 
 export interface AssetChunkPayload {
