@@ -7,8 +7,10 @@ import ReactTooltip from 'react-tooltip';
 
 import styles from './coming-soon.css';
 
-import awwCatIcon from './aww-cat.png';
-import coolCatIcon from './cool-cat.png';
+import nexoraLogo from '../../nexora/brand/logo.svg';
+
+const awwCatIcon = nexoraLogo;
+const coolCatIcon = nexoraLogo;
 
 const messages = defineMessages({
     message1: {
