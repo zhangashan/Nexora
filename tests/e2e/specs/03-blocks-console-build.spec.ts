@@ -69,6 +69,11 @@ test.describe('R7 串口与日志面板', () => {
     test('R7-03 模拟串口连接后可发送文本，日志区显示发送内容', async ({app, page}, testInfo) => {
         void app;
         await tid(page, 'console-tab-serial').click();
+        const modeSelect = tid(page, 'console-serial-mode').first();
+        if (await modeSelect.count()) {
+            await modeSelect.selectOption('simulation');
+            await page.waitForTimeout(400);
+        }
         const connect = tid(page, 'console-connect-toggle').first();
         if (/连接/.test(await connect.innerText())) await connect.click();
         await page.waitForTimeout(800);
