@@ -6,11 +6,12 @@ import { pathToFileURL } from "node:url";
 import { HOST_IPC_CHANNELS, type HostDomain } from "@nexora/contracts";
 import { createEncryptedSecretStore, createHostService, createMemorySecretStore, DEFAULT_DOMAINS } from "@nexora/host-service";
 import { buildCsp, DESKTOP_SHELL, isAllowedCall, isAllowedEvent, isTrustedUrl, resolveAppAsset } from "./index.js";
+import { resolveGuiRoot } from "./packaging-config.js";
 
 const dev = process.argv.includes("--dev") && !app.isPackaged;
 const smoke = process.env.NEXORA_SMOKE;
 const appUrl = dev ? DESKTOP_SHELL.devUrl : DESKTOP_SHELL.appUrl;
-const guiRoot = app.isPackaged ? path.join(process.resourcesPath, "gui") : path.resolve(__dirname, "..", "..", "gui", "build");
+const guiRoot = resolveGuiRoot({ isPackaged: app.isPackaged, resourcesPath: process.resourcesPath, appDir: __dirname, override: process.env.NEXORA_GUI_ROOT });
 if (smoke) app.setPath("userData", path.join(os.tmpdir(), "nexora-smoke-" + process.pid));
 
 protocol.registerSchemesAsPrivileged([{ scheme: "app", privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } }]);

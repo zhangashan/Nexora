@@ -3,7 +3,7 @@
   "version": "0.2.0",
   "private": true,
   "type": "module",
-  "description": "Electron 桌面壳（占位）",
+  "description": "Electron 桌面壳（含 Windows NSIS 安装包与便携包打包配置）",
   "main": "./lib/main.cjs",
   "types": "./src/index.ts",
   "exports": {
@@ -16,7 +16,11 @@
     "typecheck": "tsc --noEmit",
     "build": "node build.mjs",
     "dev": "node build.mjs && electron . --dev",
-    "start": "node build.mjs && electron ."
+    "start": "node build.mjs && electron .",
+    "pack:win:dir": "node build.mjs && node tools/run-electron-builder.mjs --win dir --x64",
+    "dist:win": "node build.mjs && node tools/run-electron-builder.mjs --win nsis portable --x64",
+    "dist:win:nsis": "node build.mjs && node tools/run-electron-builder.mjs --win nsis --x64",
+    "dist:win:portable": "node build.mjs && node tools/run-electron-builder.mjs --win portable --x64"
   },
   "dependencies": {
     "@nexora/contracts": "workspace:*",
